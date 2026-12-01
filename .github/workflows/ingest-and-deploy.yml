@@ -16,8 +16,12 @@ on:
         description: "可选：输入比赛 slug 将其标记为 archived（已完结归档，看板默认隐藏）"
         required: false
         default: ""
+      skip_slug:
+        description: "可选：输入比赛 slug 将其标记为 skipped（不想做，看板默认隐藏且不开发）"
+        required: false
+        default: ""
       unarchive_slug:
-        description: "可选：输入比赛 slug 将其取消归档，恢复展示"
+        description: "可选：输入比赛 slug 将其取消归档/取消跳过，恢复展示"
         required: false
         default: ""
 
@@ -68,6 +72,7 @@ jobs:
         (github.event_name == 'workflow_dispatch' &&
          (github.event.inputs.reset_slug != '' ||
           github.event.inputs.archive_slug != '' ||
+          github.event.inputs.skip_slug != '' ||
           github.event.inputs.unarchive_slug != ''))
       )
     runs-on: ubuntu-latest
@@ -95,6 +100,7 @@ jobs:
           HUB_PASSCODE: ${{ secrets.HUB_PASSCODE }}
           RESET_SLUG: ${{ github.event.inputs.reset_slug }}
           ARCHIVE_SLUG: ${{ github.event.inputs.archive_slug }}
+          SKIP_SLUG: ${{ github.event.inputs.skip_slug }}
           UNARCHIVE_SLUG: ${{ github.event.inputs.unarchive_slug }}
         run: |
           python3 - <<'PY'
@@ -104,6 +110,7 @@ jobs:
           actor = os.environ.get("GITHUB_ACTOR_NAME", "").strip()
           reset_slug = os.environ.get("RESET_SLUG", "").strip()
           archive_slug = os.environ.get("ARCHIVE_SLUG", "").strip()
+          skip_slug = os.environ.get("SKIP_SLUG", "").strip()
           unarchive_slug = os.environ.get("UNARCHIVE_SLUG", "").strip()
           if reset_slug:
               res = subprocess.check_output(
@@ -113,6 +120,11 @@ jobs:
           elif archive_slug:
               res = subprocess.check_output(
                   ["python3", "scripts/ingest_spec.py", "--archive-slug", archive_slug, "--actor", actor],
+                  text=True,
+              )
+          elif skip_slug:
+              res = subprocess.check_output(
+                  ["python3", "scripts/ingest_spec.py", "--skip-slug", skip_slug, "--actor", actor],
                   text=True,
               )
           elif unarchive_slug:
@@ -171,8 +183,10 @@ jobs:
             const repo = context.repo.repo;
             const siteUrl = `https://${owner.toLowerCase()}.github.io/${repo}/`;
             const msg = status === "archived"
-              ? `✅ 已将 \`${slug}\` 标记为 **已完结归档 (`archived`)**，看板默认已隐藏该项目！\n\n- **中转网站看板**: ${siteUrl}`
-              : `✅ 已完成零 API 自动同步！\n\n- **Slug**: \`${slug}\`\n- **当前状态**: \`${status}\`\n- **中转网站看板**: ${siteUrl}\n- **Spec 直链**: \`${siteUrl}data/specs/${slug}/spec.md\``;
+              ? `✅ 已将 \`${slug}\` 标记为 **已完结归档 (\`archived\`)**，看板默认已隐藏该项目！\n\n- **中转网站看板**: ${siteUrl}`
+              : status === "skipped"
+                ? `⏭️ 已将 \`${slug}\` 标记为 **不想做 (\`skipped\`)**，看板默认已隐藏且不会触发自动开发！\n\n- **中转网站看板**: ${siteUrl}`
+                : `✅ 已完成零 API 自动同步！\n\n- **Slug**: \`${slug}\`\n- **当前状态**: \`${status}\`\n- **中转网站看板**: ${siteUrl}\n- **Spec 直链**: \`${siteUrl}data/specs/${slug}/spec.md\``;
             await github.rest.issues.createComment({
               owner,
               repo,

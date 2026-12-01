@@ -175,6 +175,7 @@
   }
 
   const LOCAL_ARCHIVE_KEY = "cloudagentcluster_local_archived";
+  const LOCAL_SKIP_KEY = "cloudagentcluster_local_skipped";
   const LOCAL_UNARCHIVE_KEY = "cloudagentcluster_local_unarchived";
   const SESSION_PASS_HASH_KEY = "cloudagentcluster_verified_hash";
 
@@ -193,6 +194,7 @@
 
   function reconcileLocalArchiveOverrides(items) {
     const localArchived = readSlugSet(LOCAL_ARCHIVE_KEY);
+    const localSkipped = readSlugSet(LOCAL_SKIP_KEY);
     const localUnarchived = readSlugSet(LOCAL_UNARCHIVE_KEY);
     let changed = false;
     for (const item of items) {
@@ -201,13 +203,18 @@
         localArchived.delete(item.slug);
         changed = true;
       }
-      if (raw !== "archived" && localUnarchived.has(item.slug)) {
+      if (raw === "skipped" && localSkipped.has(item.slug)) {
+        localSkipped.delete(item.slug);
+        changed = true;
+      }
+      if (raw !== "archived" && raw !== "skipped" && localUnarchived.has(item.slug)) {
         localUnarchived.delete(item.slug);
         changed = true;
       }
     }
     if (changed) {
       writeSlugSet(LOCAL_ARCHIVE_KEY, localArchived);
+      writeSlugSet(LOCAL_SKIP_KEY, localSkipped);
       writeSlugSet(LOCAL_UNARCHIVE_KEY, localUnarchived);
     }
   }
@@ -238,9 +245,11 @@
   function getEffectiveStatus(item) {
     const raw = (item.status || "pending_dev").toLowerCase();
     const localArchived = readSlugSet(LOCAL_ARCHIVE_KEY);
+    const localSkipped = readSlugSet(LOCAL_SKIP_KEY);
     const localUnarchived = readSlugSet(LOCAL_UNARCHIVE_KEY);
+    if (localSkipped.has(item.slug)) return "skipped";
     if (localArchived.has(item.slug)) return "archived";
-    if (raw === "archived" && localUnarchived.has(item.slug)) {
+    if ((raw === "archived" || raw === "skipped") && localUnarchived.has(item.slug)) {
       return item.repo_url || item.completed_at ? "completed" : "pending_dev";
     }
     return raw;
@@ -260,26 +269,34 @@
     return digest;
   }
 
-  async function syncArchiveActionToCloud(slug, actionType) {
-    const isArchive = actionType === "archive";
-    const digest = requestVerifiedPasscodeHash(
-      isArchive
-        ? `项目 "${slug}" 已在本浏览器立即隐藏！\n如需永久同步到 GitHub 看板（跨设备生效），请输入管理员口令（点取消则仅本地隐藏）：`
-        : `项目 "${slug}" 已在本浏览器恢复关注！\n如需永久同步到 GitHub 看板，请输入管理员口令（点取消则仅本地生效）：`
-    );
+  async function syncLifecycleActionToCloud(slug, actionType) {
+    const promptMap = {
+      archive: `项目 "${slug}" 已在本浏览器立即隐藏！\n如需永久同步为「已完结归档」（跨设备生效），请输入管理员口令（点取消则仅本地隐藏）：`,
+      skip: `项目 "${slug}" 已在本浏览器标记为「不想做」并隐藏！\n如需永久同步到 GitHub（阻止自动开发并跨设备隐藏），请输入管理员口令（点取消则仅本地隐藏）：`,
+      unarchive: `项目 "${slug}" 已在本浏览器恢复关注！\n如需永久同步到 GitHub 看板，请输入管理员口令（点取消则仅本地生效）：`,
+    };
+    const digest = requestVerifiedPasscodeHash(promptMap[actionType]);
     if (!digest) return;
 
     const owner = state.config.github_owner;
     const repo = state.config.github_repo;
-    const payloadObj = isArchive
-      ? { archive_slug: slug, auth_hash: digest }
-      : { unarchive_slug: slug, auth_hash: digest };
-    const issueTitle = isArchive ? `[Archive] ${slug}` : `[Unarchive] ${slug}`;
-    const issueBody =
-      `<!--TRIGGER_DEV_START-->\n${JSON.stringify(payloadObj)}\n<!--TRIGGER_DEV_END-->\n\n` +
-      (isArchive
-        ? `将比赛 \`${slug}\` 标记为已完结归档 (\`archived\`)，看板默认不再展示。`
-        : `取消归档比赛 \`${slug}\`，恢复在看板活跃列表展示。`);
+    let payloadObj;
+    let issueTitle;
+    let issueDesc;
+    if (actionType === "archive") {
+      payloadObj = { archive_slug: slug, auth_hash: digest };
+      issueTitle = `[Archive] ${slug}`;
+      issueDesc = `将比赛 \`${slug}\` 标记为已完结归档 (\`archived\`)，看板默认不再展示。`;
+    } else if (actionType === "skip") {
+      payloadObj = { skip_slug: slug, auth_hash: digest };
+      issueTitle = `[Skip] ${slug}`;
+      issueDesc = `将比赛 \`${slug}\` 标记为不想做 (\`skipped\`)，看板默认隐藏且不再自动开发。`;
+    } else {
+      payloadObj = { unarchive_slug: slug, auth_hash: digest };
+      issueTitle = `[Unarchive] ${slug}`;
+      issueDesc = `取消归档/取消跳过比赛 \`${slug}\`，恢复在看板活跃列表展示。`;
+    }
+    const issueBody = `<!--TRIGGER_DEV_START-->\n${JSON.stringify(payloadObj)}\n<!--TRIGGER_DEV_END-->\n\n${issueDesc}`;
 
     const savedToken = (localStorage.getItem("cloudagentcluster_gh_token") || "").trim();
     if (savedToken) {
@@ -298,7 +315,12 @@
           }),
         });
         if (!resp.ok) throw new Error("HTTP " + resp.status);
-        showToast(isArchive ? `已同步云端归档：${slug}（约 1 分钟后全端生效）` : `已同步云端恢复：${slug}`);
+        const toastMap = {
+          archive: `已同步云端归档：${slug}（约 1 分钟后全端生效）`,
+          skip: `已同步云端标记「不想做」：${slug}（约 1 分钟后全端生效）`,
+          unarchive: `已同步云端恢复关注：${slug}`,
+        };
+        showToast(toastMap[actionType]);
         return;
       } catch (err) {
         showToast("API 直写失败，将打开 GitHub 确认页：" + err.message);
@@ -310,20 +332,28 @@
     showToast("已打开 GitHub 确认页，点击 Submit new issue 即可永久同步并自动关闭 Issue");
   }
 
-  function handleToggleArchive(slug, toArchive) {
+  function handleLifecycleAction(slug, actionType) {
     const localArchived = readSlugSet(LOCAL_ARCHIVE_KEY);
+    const localSkipped = readSlugSet(LOCAL_SKIP_KEY);
     const localUnarchived = readSlugSet(LOCAL_UNARCHIVE_KEY);
-    if (toArchive) {
+    if (actionType === "archive") {
       localArchived.add(slug);
+      localSkipped.delete(slug);
+      localUnarchived.delete(slug);
+    } else if (actionType === "skip") {
+      localSkipped.add(slug);
+      localArchived.delete(slug);
       localUnarchived.delete(slug);
     } else {
       localArchived.delete(slug);
+      localSkipped.delete(slug);
       localUnarchived.add(slug);
     }
     writeSlugSet(LOCAL_ARCHIVE_KEY, localArchived);
+    writeSlugSet(LOCAL_SKIP_KEY, localSkipped);
     writeSlugSet(LOCAL_UNARCHIVE_KEY, localUnarchived);
     renderDashboard();
-    syncArchiveActionToCloud(slug, toArchive ? "archive" : "unarchive");
+    syncLifecycleActionToCloud(slug, actionType);
   }
 
   function renderDashboard() {
@@ -340,23 +370,23 @@
     const pending = effectiveStatuses.filter((s) => s === "pending_dev").length;
     const progress = effectiveStatuses.filter((s) => s === "in_progress" || s === "in_dev").length;
     const completed = effectiveStatuses.filter((s) => s === "completed").length;
-    const archivedCount = effectiveStatuses.filter((s) => s === "archived").length;
+    const hiddenCount = effectiveStatuses.filter((s) => s === "archived" || s === "skipped").length;
 
     document.getElementById("stat-total").textContent = String(total);
     document.getElementById("stat-pending").textContent = String(pending);
     document.getElementById("stat-progress").textContent = String(progress);
     document.getElementById("stat-completed").textContent = String(completed);
     const statArchivedEl = document.getElementById("stat-archived");
-    if (statArchivedEl) statArchivedEl.textContent = String(archivedCount);
+    if (statArchivedEl) statArchivedEl.textContent = String(hiddenCount);
     const inlineArchivedEl = document.getElementById("archived-count-inline");
-    if (inlineArchivedEl) inlineArchivedEl.textContent = String(archivedCount);
+    if (inlineArchivedEl) inlineArchivedEl.textContent = String(hiddenCount);
 
     const filtered = state.hackathons.filter((item) => {
       const p = (item.platform || "other").toLowerCase();
       const s = getEffectiveStatus(item);
       if (platformFilter !== "all" && p !== platformFilter) return false;
       if (statusFilter === "active") {
-        if (s === "archived" && !showArchivedToggle) return false;
+        if ((s === "archived" || s === "skipped") && !showArchivedToggle) return false;
       } else if (statusFilter === "in_progress") {
         if (s !== "in_progress" && s !== "in_dev") return false;
       } else if (statusFilter !== "all" && s !== statusFilter) {
@@ -372,8 +402,8 @@
     });
 
     if (filtered.length === 0) {
-      const hint = archivedCount > 0 && !showArchivedToggle
-        ? `当前没有需要关注的活跃项目（另有 ${archivedCount} 个已完结归档项目被隐藏，勾选上方「显示已完结」可随时查看）。`
+      const hint = hiddenCount > 0 && !showArchivedToggle
+        ? `当前没有需要关注的活跃项目（另有 ${hiddenCount} 个已完结/不想做的项目已隐藏，勾选上方「显示已完结/不想做」可随时查看）。`
         : "暂无符合筛选条件的 Hackathon 任务。";
       container.innerHTML = `<div class="empty-state" style="grid-column:1/-1;">${escapeHtml(hint)}</div>`;
       return;
@@ -385,6 +415,7 @@
       in_dev: "In Dev · 开发中",
       completed: "Completed · 代码已推 GitHub",
       archived: "Archived · 已完结归档",
+      skipped: "Skipped · 不想做",
       failed: "Failed · 待重试",
     };
 
@@ -395,19 +426,20 @@
           ? `badge-${platform}`
           : "badge-other";
         const status = getEffectiveStatus(item);
-        const isArchived = status === "archived";
+        const isHiddenState = status === "archived" || status === "skipped";
         const tagsHtml = (item.tags || [])
           .map((t) => `<span class="tag">${escapeHtml(t)}</span>`)
           .join("");
         const repoButton = item.repo_url
           ? `<a href="${escapeHtml(item.repo_url)}" target="_blank" rel="noopener" class="btn btn-success btn-sm">查看 GitHub 代码 ↗</a>`
           : "";
-        const archiveBtn = isArchived
-          ? `<button class="btn btn-muted btn-sm js-toggle-archive" data-slug="${escapeHtml(item.slug)}" data-archive="0">↩ 恢复关注</button>`
-          : `<button class="btn btn-muted btn-sm js-toggle-archive" data-slug="${escapeHtml(item.slug)}" data-archive="1">✓ 标记已完结</button>`;
+        const lifecycleBtns = isHiddenState
+          ? `<button class="btn btn-muted btn-sm js-lifecycle" data-slug="${escapeHtml(item.slug)}" data-action="unarchive">↩ 恢复关注</button>`
+          : `<button class="btn btn-muted btn-sm js-lifecycle" data-slug="${escapeHtml(item.slug)}" data-action="archive">✓ 标记已完结</button>
+             <button class="btn btn-danger-soft btn-sm js-lifecycle" data-slug="${escapeHtml(item.slug)}" data-action="skip">✕ 不想做</button>`;
 
         return `
-          <article class="card ${isArchived ? "card-archived" : ""}" data-slug="${escapeHtml(item.slug)}">
+          <article class="card ${isHiddenState ? "card-archived" : ""}" data-slug="${escapeHtml(item.slug)}">
             <div class="card-top">
               <div class="badge-row">
                 <span class="badge ${badgeClass}">${escapeHtml(platform)}</span>
@@ -427,7 +459,7 @@
             <div class="card-actions">
               <button class="btn btn-primary btn-sm js-open-modal" data-slug="${escapeHtml(item.slug)}" data-tab="spec">阅读 Spec & 清单</button>
               ${repoButton}
-              ${archiveBtn}
+              ${lifecycleBtns}
               <button class="btn btn-warning btn-sm js-open-modal" data-slug="${escapeHtml(item.slug)}" data-tab="trigger">重跑</button>
             </div>
           </article>
@@ -443,11 +475,11 @@
       });
     });
 
-    container.querySelectorAll(".js-toggle-archive").forEach((btn) => {
+    container.querySelectorAll(".js-lifecycle").forEach((btn) => {
       btn.addEventListener("click", () => {
         const slug = btn.getAttribute("data-slug");
-        const toArchive = btn.getAttribute("data-archive") === "1";
-        handleToggleArchive(slug, toArchive);
+        const actionType = btn.getAttribute("data-action");
+        handleLifecycleAction(slug, actionType);
       });
     });
   }

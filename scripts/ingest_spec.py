@@ -118,6 +118,8 @@ def parse_issue_markdown(body: str, title: str = "") -> dict[str, Any]:
             return {"action": "reset", "reset_slug": slugify(str(trigger_json["reset_slug"])), **common_auth}
         if trigger_json.get("archive_slug"):
             return {"action": "archive", "archive_slug": slugify(str(trigger_json["archive_slug"])), **common_auth}
+        if trigger_json.get("skip_slug"):
+            return {"action": "skip", "skip_slug": slugify(str(trigger_json["skip_slug"])), **common_auth}
         if trigger_json.get("unarchive_slug"):
             return {"action": "unarchive", "unarchive_slug": slugify(str(trigger_json["unarchive_slug"])), **common_auth}
 
@@ -235,6 +237,8 @@ def ingest_entry(
         return reset_slug_status(str(payload["reset_slug"]), root_dir, actor=actor)
     if payload.get("action") == "archive" and payload.get("archive_slug"):
         return archive_slug_status(str(payload["archive_slug"]), root_dir, actor=actor)
+    if payload.get("action") == "skip" and payload.get("skip_slug"):
+        return skip_slug_status(str(payload["skip_slug"]), root_dir, actor=actor)
     if payload.get("action") == "unarchive" and payload.get("unarchive_slug"):
         return unarchive_slug_status(str(payload["unarchive_slug"]), root_dir, actor=actor)
 
@@ -361,8 +365,32 @@ def archive_slug_status(slug: str, root_dir: Path, actor: str | None = None) -> 
     return target
 
 
+def skip_slug_status(slug: str, root_dir: Path, actor: str | None = None) -> dict[str, Any]:
+    """将指定 slug 标记为 skipped（不想做/已放弃），看板默认隐藏且不再自动开发。"""
+    verify_submission_auth({}, actor=actor, require_auth=False)
+    normalized_slug = slugify(slug)
+    index_data = load_hackathons_index(root_dir)
+    hackathons: list[dict[str, Any]] = index_data.setdefault("hackathons", [])
+
+    target = next((h for h in hackathons if h.get("slug") == normalized_slug), None)
+    if target is None:
+        raise KeyError(f"未在 hackathons.json 中找到 slug='{normalized_slug}'")
+
+    target["status"] = "skipped"
+    target["skipped_at"] = now_iso()
+    target["claimed_by"] = ""
+    target["claimed_at"] = ""
+
+    meta_path = root_dir / "site" / "data" / "specs" / normalized_slug / "meta.json"
+    if meta_path.exists():
+        meta_path.write_text(json.dumps(target, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+    save_hackathons_index(root_dir, index_data)
+    return target
+
+
 def unarchive_slug_status(slug: str, root_dir: Path, actor: str | None = None) -> dict[str, Any]:
-    """取消归档：若已有代码仓库或完成时间则恢复为 completed，否则恢复为 pending_dev。"""
+    """取消归档/取消跳过：若已有代码仓库或完成时间则恢复为 completed，否则恢复为 pending_dev。"""
     verify_submission_auth({}, actor=actor, require_auth=False)
     normalized_slug = slugify(slug)
     index_data = load_hackathons_index(root_dir)
@@ -374,6 +402,7 @@ def unarchive_slug_status(slug: str, root_dir: Path, actor: str | None = None) -
 
     target["status"] = "completed" if (target.get("repo_url") or target.get("completed_at")) else "pending_dev"
     target["archived_at"] = ""
+    target["skipped_at"] = ""
 
     meta_path = root_dir / "site" / "data" / "specs" / normalized_slug / "meta.json"
     if meta_path.exists():
@@ -391,7 +420,8 @@ def main() -> int:
     parser.add_argument("--issue-title", default="", help="GitHub Issue 标题")
     parser.add_argument("--reset-slug", help="将指定 slug 状态重置为 pending_dev")
     parser.add_argument("--archive-slug", help="将指定 slug 标记为 archived（已完结归档，看板默认隐藏）")
-    parser.add_argument("--unarchive-slug", help="将指定 slug 取消归档，恢复展示")
+    parser.add_argument("--skip-slug", help="将指定 slug 标记为 skipped（不想做/已跳过，看板默认隐藏且不开发）")
+    parser.add_argument("--unarchive-slug", help="将指定 slug 取消归档或取消跳过，恢复展示")
     parser.add_argument("--actor", default=None, help="提交者 GitHub 用户名（用于权限校验）")
     parser.add_argument("--require-auth", action="store_true", help="强制校验提交口令哈希")
     args = parser.parse_args()
@@ -406,6 +436,11 @@ def main() -> int:
     if args.archive_slug:
         entry = archive_slug_status(args.archive_slug, root_dir, actor=args.actor)
         print(json.dumps({"action": "archive", "entry": entry}, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.skip_slug:
+        entry = skip_slug_status(args.skip_slug, root_dir, actor=args.actor)
+        print(json.dumps({"action": "skip", "entry": entry}, ensure_ascii=False, indent=2))
         return 0
 
     if args.unarchive_slug:

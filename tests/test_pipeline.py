@@ -559,6 +559,42 @@ Web3, AI Agent
         self.assertEqual(marked["status"], "archived")
         self.assertTrue(bool(marked.get("archived_at")))
 
+    def test_11_skip_unwanted_project_workflow(self):
+        """验证标记不想做 (skipped) 的指令、防自动开发抢单与恢复关注。"""
+        ingest_entry(
+            {
+                "slug": "skip-demo-hack",
+                "title": "Skip Unwanted Test",
+                "platform": "dorahacks",
+                "spec_content": "# Spec",
+                "plan_content": "# Plan",
+            },
+            self.tmp_root,
+        )
+        prev_pass = os.environ.get("HUB_PASSCODE")
+        os.environ["HUB_PASSCODE"] = "skip-test-secret"
+        try:
+            auth_hash = expected_passcode_hash()
+            skip_body = f'<!--TRIGGER_DEV_START-->\n{{"skip_slug": "skip-demo-hack", "auth_hash": "{auth_hash}"}}\n<!--TRIGGER_DEV_END-->'
+            skip_payload = parse_issue_markdown(skip_body)
+            skipped = ingest_entry(skip_payload, self.tmp_root, actor="Lightofwang", require_auth=True)
+            self.assertEqual(skipped["status"], "skipped")
+            self.assertTrue(bool(skipped.get("skipped_at")))
+
+            # 标记不想做后，绝不会被自动开发抢单
+            self.assertIsNone(claim_next_task(self.tmp_root, worker_id="test-worker", local_only=True))
+
+            # 恢复关注后回到 pending_dev（因尚未开发完成）
+            restore_body = f'<!--TRIGGER_DEV_START-->\n{{"unarchive_slug": "skip-demo-hack", "auth_hash": "{auth_hash}"}}\n<!--TRIGGER_DEV_END-->'
+            restored = ingest_entry(parse_issue_markdown(restore_body), self.tmp_root, actor="Lightofwang", require_auth=True)
+            self.assertEqual(restored["status"], "pending_dev")
+            self.assertEqual(restored["skipped_at"], "")
+        finally:
+            if prev_pass is None:
+                os.environ.pop("HUB_PASSCODE", None)
+            else:
+                os.environ["HUB_PASSCODE"] = prev_pass
+
 
 if __name__ == "__main__":
     unittest.main()

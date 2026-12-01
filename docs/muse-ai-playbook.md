@@ -57,7 +57,7 @@ You are my automated Hackathon Scout & Architect. Run this task daily:
      3) **Platform Form Fields**: Exact track/category to select, project tagline, pitch text, and any mandatory sponsor/tool tags or compliance questionnaires;
      4) **Judging Weight & Final Pre-Submit Check**.
 
-5. Also check `hackathons.json` for any `completed` (or `in_progress`/`in_dev`) hackathons whose `submission_path` is empty (`""`) or missing. For those existing projects, visit their `source_url`, draft `submission.md` for them, open `submit.html?key=<YOUR_SECRET_PASSCODE>`, check `#submission-only-mode`, fill `#hackathon-slug`, `#hackathon-title`, and `#submission-content`, and submit so their checklist is backfilled WITHOUT re-triggering code development!
+5. Also check `hackathons.json` for any `completed` (or `in_progress`/`in_dev`) hackathons whose `submission_path` is empty (`""`) or missing (SKIP any item with `status == "archived"`). For those existing projects, visit their `source_url`, draft `submission.md` for them, open `submit.html?key=<YOUR_SECRET_PASSCODE>`, check `#submission-only-mode`, fill `#hackathon-slug`, `#hackathon-title`, and `#submission-content`, and submit so their checklist is backfilled WITHOUT re-triggering code development!
 
 6. For new hackathons, open my protected submission hub in your browser (the `?key=` parameter automatically unlocks `#submit-passcode`):
    https://lightofwang.github.io/CloudAgentCluster/submit.html?key=<YOUR_SECRET_PASSCODE>

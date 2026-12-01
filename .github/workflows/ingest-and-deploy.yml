@@ -12,6 +12,14 @@ on:
         description: "可选：输入比赛 slug 将其状态重置为 pending_dev 重新排队开发"
         required: false
         default: ""
+      archive_slug:
+        description: "可选：输入比赛 slug 将其标记为 archived（已完结归档，看板默认隐藏）"
+        required: false
+        default: ""
+      unarchive_slug:
+        description: "可选：输入比赛 slug 将其取消归档，恢复展示"
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -57,11 +65,15 @@ jobs:
          github.event.issue.user.login == 'Lightofwang' &&
          (contains(github.event.issue.labels.*.name, 'hackathon-spec') ||
           contains(github.event.issue.labels.*.name, 'trigger-dev'))) ||
-        (github.event_name == 'workflow_dispatch' && github.event.inputs.reset_slug != '')
+        (github.event_name == 'workflow_dispatch' &&
+         (github.event.inputs.reset_slug != '' ||
+          github.event.inputs.archive_slug != '' ||
+          github.event.inputs.unarchive_slug != ''))
       )
     runs-on: ubuntu-latest
     outputs:
       slug: ${{ steps.run_ingest.outputs.slug }}
+      status: ${{ steps.run_ingest.outputs.status }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -73,7 +85,7 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Ingest Spec/Plan or Reset Queue
+      - name: Ingest Spec/Plan or Update Status
         id: run_ingest
         env:
           ISSUE_BODY: ${{ github.event.issue.body }}
@@ -82,6 +94,8 @@ jobs:
           GITHUB_ACTOR_NAME: ${{ github.actor }}
           HUB_PASSCODE: ${{ secrets.HUB_PASSCODE }}
           RESET_SLUG: ${{ github.event.inputs.reset_slug }}
+          ARCHIVE_SLUG: ${{ github.event.inputs.archive_slug }}
+          UNARCHIVE_SLUG: ${{ github.event.inputs.unarchive_slug }}
         run: |
           python3 - <<'PY'
           import json, os, subprocess
@@ -89,9 +103,21 @@ jobs:
 
           actor = os.environ.get("GITHUB_ACTOR_NAME", "").strip()
           reset_slug = os.environ.get("RESET_SLUG", "").strip()
+          archive_slug = os.environ.get("ARCHIVE_SLUG", "").strip()
+          unarchive_slug = os.environ.get("UNARCHIVE_SLUG", "").strip()
           if reset_slug:
               res = subprocess.check_output(
                   ["python3", "scripts/ingest_spec.py", "--reset-slug", reset_slug, "--actor", actor],
+                  text=True,
+              )
+          elif archive_slug:
+              res = subprocess.check_output(
+                  ["python3", "scripts/ingest_spec.py", "--archive-slug", archive_slug, "--actor", actor],
+                  text=True,
+              )
+          elif unarchive_slug:
+              res = subprocess.check_output(
+                  ["python3", "scripts/ingest_spec.py", "--unarchive-slug", unarchive_slug, "--actor", actor],
                   text=True,
               )
           else:
@@ -114,8 +140,10 @@ jobs:
               )
           data = json.loads(res)
           slug = data["entry"]["slug"]
+          status = data["entry"].get("status", "pending_dev")
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
               fh.write(f"slug={slug}\n")
+              fh.write(f"status={status}\n")
           print(res)
           PY
 
@@ -127,7 +155,7 @@ jobs:
           if git diff --cached --quiet; then
             echo "No changes to commit."
           else
-            git commit -m "chore(hub): ingest/update hackathon '${{ steps.run_ingest.outputs.slug }}'"
+            git commit -m "chore(hub): update hackathon '${{ steps.run_ingest.outputs.slug }}' (${{ steps.run_ingest.outputs.status }})"
             git pull --rebase origin main
             git push origin main
           fi
@@ -138,15 +166,28 @@ jobs:
         with:
           script: |
             const slug = "${{ steps.run_ingest.outputs.slug }}";
+            const status = "${{ steps.run_ingest.outputs.status }}";
             const owner = context.repo.owner;
             const repo = context.repo.repo;
             const siteUrl = `https://${owner.toLowerCase()}.github.io/${repo}/`;
+            const msg = status === "archived"
+              ? `✅ 已将 \`${slug}\` 标记为 **已完结归档 (`archived`)**，看板默认已隐藏该项目！\n\n- **中转网站看板**: ${siteUrl}`
+              : `✅ 已完成零 API 自动同步！\n\n- **Slug**: \`${slug}\`\n- **当前状态**: \`${status}\`\n- **中转网站看板**: ${siteUrl}\n- **Spec 直链**: \`${siteUrl}data/specs/${slug}/spec.md\``;
             await github.rest.issues.createComment({
               owner,
               repo,
               issue_number: context.issue.number,
-              body: `✅ 已完成零 API 自动入库！\n\n- **Slug**: \`${slug}\`\n- **当前状态**: \`pending_dev\`（等待 Antigravity 定时读取并开发）\n- **中转网站看板**: ${siteUrl}\n- **Spec 直链**: \`${siteUrl}data/specs/${slug}/spec.md\``
+              body: msg
             });
+            const labels = (context.payload.issue.labels || []).map((l) => l.name);
+            if (labels.includes("trigger-dev")) {
+              await github.rest.issues.update({
+                owner,
+                repo,
+                issue_number: context.issue.number,
+                state: "closed"
+              });
+            }
 
   deploy-pages:
     needs: ingest

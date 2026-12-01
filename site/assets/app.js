@@ -174,6 +174,44 @@
     return `<div class="markdown-view">${html}</div>`;
   }
 
+  const LOCAL_ARCHIVE_KEY = "cloudagentcluster_local_archived";
+  const LOCAL_UNARCHIVE_KEY = "cloudagentcluster_local_unarchived";
+  const SESSION_PASS_HASH_KEY = "cloudagentcluster_verified_hash";
+
+  function readSlugSet(storageKey) {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(storageKey) || "[]");
+      return new Set(Array.isArray(parsed) ? parsed : []);
+    } catch (_) {
+      return new Set();
+    }
+  }
+
+  function writeSlugSet(storageKey, setObj) {
+    localStorage.setItem(storageKey, JSON.stringify(Array.from(setObj)));
+  }
+
+  function reconcileLocalArchiveOverrides(items) {
+    const localArchived = readSlugSet(LOCAL_ARCHIVE_KEY);
+    const localUnarchived = readSlugSet(LOCAL_UNARCHIVE_KEY);
+    let changed = false;
+    for (const item of items) {
+      const raw = (item.status || "pending_dev").toLowerCase();
+      if (raw === "archived" && localArchived.has(item.slug)) {
+        localArchived.delete(item.slug);
+        changed = true;
+      }
+      if (raw !== "archived" && localUnarchived.has(item.slug)) {
+        localUnarchived.delete(item.slug);
+        changed = true;
+      }
+    }
+    if (changed) {
+      writeSlugSet(LOCAL_ARCHIVE_KEY, localArchived);
+      writeSlugSet(LOCAL_UNARCHIVE_KEY, localUnarchived);
+    }
+  }
+
   async function loadConfigAndData() {
     try {
       const resp = await fetch("data/hackathons.json?t=" + Date.now());
@@ -183,6 +221,7 @@
         state.config = Object.assign({}, state.config, data.site_config);
       }
       state.hackathons = Array.isArray(data.hackathons) ? data.hackathons : [];
+      reconcileLocalArchiveOverrides(state.hackathons);
       const updatedEl = document.getElementById("last-updated");
       if (updatedEl) updatedEl.textContent = data.updated_at || "-";
       const repoLink = document.getElementById("nav-repo-link");
@@ -196,29 +235,133 @@
     }
   }
 
+  function getEffectiveStatus(item) {
+    const raw = (item.status || "pending_dev").toLowerCase();
+    const localArchived = readSlugSet(LOCAL_ARCHIVE_KEY);
+    const localUnarchived = readSlugSet(LOCAL_UNARCHIVE_KEY);
+    if (localArchived.has(item.slug)) return "archived";
+    if (raw === "archived" && localUnarchived.has(item.slug)) {
+      return item.repo_url || item.completed_at ? "completed" : "pending_dev";
+    }
+    return raw;
+  }
+
+  function requestVerifiedPasscodeHash(promptText) {
+    const cached = sessionStorage.getItem(SESSION_PASS_HASH_KEY);
+    if (cached && cached === EXPECTED_PASSCODE_HASH) return cached;
+    const code = window.prompt(promptText);
+    if (code === null) return null;
+    const digest = verifyPasscodeInput(code);
+    if (!digest) {
+      showToast("口令错误：仅已完成本地隐藏，未同步云端");
+      return false;
+    }
+    sessionStorage.setItem(SESSION_PASS_HASH_KEY, digest);
+    return digest;
+  }
+
+  async function syncArchiveActionToCloud(slug, actionType) {
+    const isArchive = actionType === "archive";
+    const digest = requestVerifiedPasscodeHash(
+      isArchive
+        ? `项目 "${slug}" 已在本浏览器立即隐藏！\n如需永久同步到 GitHub 看板（跨设备生效），请输入管理员口令（点取消则仅本地隐藏）：`
+        : `项目 "${slug}" 已在本浏览器恢复关注！\n如需永久同步到 GitHub 看板，请输入管理员口令（点取消则仅本地生效）：`
+    );
+    if (!digest) return;
+
+    const owner = state.config.github_owner;
+    const repo = state.config.github_repo;
+    const payloadObj = isArchive
+      ? { archive_slug: slug, auth_hash: digest }
+      : { unarchive_slug: slug, auth_hash: digest };
+    const issueTitle = isArchive ? `[Archive] ${slug}` : `[Unarchive] ${slug}`;
+    const issueBody =
+      `<!--TRIGGER_DEV_START-->\n${JSON.stringify(payloadObj)}\n<!--TRIGGER_DEV_END-->\n\n` +
+      (isArchive
+        ? `将比赛 \`${slug}\` 标记为已完结归档 (\`archived\`)，看板默认不再展示。`
+        : `取消归档比赛 \`${slug}\`，恢复在看板活跃列表展示。`);
+
+    const savedToken = (localStorage.getItem("cloudagentcluster_gh_token") || "").trim();
+    if (savedToken) {
+      try {
+        const resp = await fetch(`https://api.github.com/repos/${owner}/${repo}/issues`, {
+          method: "POST",
+          headers: {
+            "Accept": "application/vnd.github+json",
+            "Authorization": `Bearer ${savedToken}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            title: issueTitle,
+            body: issueBody,
+            labels: ["trigger-dev"],
+          }),
+        });
+        if (!resp.ok) throw new Error("HTTP " + resp.status);
+        showToast(isArchive ? `已同步云端归档：${slug}（约 1 分钟后全端生效）` : `已同步云端恢复：${slug}`);
+        return;
+      } catch (err) {
+        showToast("API 直写失败，将打开 GitHub 确认页：" + err.message);
+      }
+    }
+
+    const issueUrl = `https://github.com/${owner}/${repo}/issues/new?labels=trigger-dev&title=${encodeURIComponent(issueTitle)}&body=${encodeURIComponent(issueBody)}`;
+    window.open(issueUrl, "_blank", "noopener");
+    showToast("已打开 GitHub 确认页，点击 Submit new issue 即可永久同步并自动关闭 Issue");
+  }
+
+  function handleToggleArchive(slug, toArchive) {
+    const localArchived = readSlugSet(LOCAL_ARCHIVE_KEY);
+    const localUnarchived = readSlugSet(LOCAL_UNARCHIVE_KEY);
+    if (toArchive) {
+      localArchived.add(slug);
+      localUnarchived.delete(slug);
+    } else {
+      localArchived.delete(slug);
+      localUnarchived.add(slug);
+    }
+    writeSlugSet(LOCAL_ARCHIVE_KEY, localArchived);
+    writeSlugSet(LOCAL_UNARCHIVE_KEY, localUnarchived);
+    renderDashboard();
+    syncArchiveActionToCloud(slug, toArchive ? "archive" : "unarchive");
+  }
+
   function renderDashboard() {
     const container = document.getElementById("cards-container");
     if (!container) return;
 
     const platformFilter = (document.getElementById("filter-platform")?.value || "all").toLowerCase();
-    const statusFilter = (document.getElementById("filter-status")?.value || "all").toLowerCase();
+    const statusFilter = (document.getElementById("filter-status")?.value || "active").toLowerCase();
+    const showArchivedToggle = Boolean(document.getElementById("toggle-show-archived")?.checked);
     const searchQuery = (document.getElementById("filter-search")?.value || "").trim().toLowerCase();
 
+    const effectiveStatuses = state.hackathons.map((h) => getEffectiveStatus(h));
     const total = state.hackathons.length;
-    const pending = state.hackathons.filter((h) => h.status === "pending_dev").length;
-    const progress = state.hackathons.filter((h) => h.status === "in_progress").length;
-    const completed = state.hackathons.filter((h) => h.status === "completed").length;
+    const pending = effectiveStatuses.filter((s) => s === "pending_dev").length;
+    const progress = effectiveStatuses.filter((s) => s === "in_progress" || s === "in_dev").length;
+    const completed = effectiveStatuses.filter((s) => s === "completed").length;
+    const archivedCount = effectiveStatuses.filter((s) => s === "archived").length;
 
     document.getElementById("stat-total").textContent = String(total);
     document.getElementById("stat-pending").textContent = String(pending);
     document.getElementById("stat-progress").textContent = String(progress);
     document.getElementById("stat-completed").textContent = String(completed);
+    const statArchivedEl = document.getElementById("stat-archived");
+    if (statArchivedEl) statArchivedEl.textContent = String(archivedCount);
+    const inlineArchivedEl = document.getElementById("archived-count-inline");
+    if (inlineArchivedEl) inlineArchivedEl.textContent = String(archivedCount);
 
     const filtered = state.hackathons.filter((item) => {
       const p = (item.platform || "other").toLowerCase();
-      const s = (item.status || "pending_dev").toLowerCase();
+      const s = getEffectiveStatus(item);
       if (platformFilter !== "all" && p !== platformFilter) return false;
-      if (statusFilter !== "all" && s !== statusFilter) return false;
+      if (statusFilter === "active") {
+        if (s === "archived" && !showArchivedToggle) return false;
+      } else if (statusFilter === "in_progress") {
+        if (s !== "in_progress" && s !== "in_dev") return false;
+      } else if (statusFilter !== "all" && s !== statusFilter) {
+        return false;
+      }
       if (searchQuery) {
         const hay = [item.title, item.slug, item.summary, ...(item.tags || [])]
           .join(" ")
@@ -229,14 +372,19 @@
     });
 
     if (filtered.length === 0) {
-      container.innerHTML = `<div class="empty-state" style="grid-column:1/-1;">暂无符合筛选条件的 Hackathon 任务。你可以点击右上角「+ 提交 Spec / Plan」添加新任务。</div>`;
+      const hint = archivedCount > 0 && !showArchivedToggle
+        ? `当前没有需要关注的活跃项目（另有 ${archivedCount} 个已完结归档项目被隐藏，勾选上方「显示已完结」可随时查看）。`
+        : "暂无符合筛选条件的 Hackathon 任务。";
+      container.innerHTML = `<div class="empty-state" style="grid-column:1/-1;">${escapeHtml(hint)}</div>`;
       return;
     }
 
     const statusLabels = {
       pending_dev: "Pending Dev · 待开发",
       in_progress: "In Progress · 开发中",
-      completed: "Completed · 已推 GitHub",
+      in_dev: "In Dev · 开发中",
+      completed: "Completed · 代码已推 GitHub",
+      archived: "Archived · 已完结归档",
       failed: "Failed · 待重试",
     };
 
@@ -246,16 +394,20 @@
         const badgeClass = ["devpost", "lablab", "dorahacks"].includes(platform)
           ? `badge-${platform}`
           : "badge-other";
-        const status = item.status || "pending_dev";
+        const status = getEffectiveStatus(item);
+        const isArchived = status === "archived";
         const tagsHtml = (item.tags || [])
           .map((t) => `<span class="tag">${escapeHtml(t)}</span>`)
           .join("");
         const repoButton = item.repo_url
           ? `<a href="${escapeHtml(item.repo_url)}" target="_blank" rel="noopener" class="btn btn-success btn-sm">查看 GitHub 代码 ↗</a>`
           : "";
+        const archiveBtn = isArchived
+          ? `<button class="btn btn-muted btn-sm js-toggle-archive" data-slug="${escapeHtml(item.slug)}" data-archive="0">↩ 恢复关注</button>`
+          : `<button class="btn btn-muted btn-sm js-toggle-archive" data-slug="${escapeHtml(item.slug)}" data-archive="1">✓ 标记已完结</button>`;
 
         return `
-          <article class="card" data-slug="${escapeHtml(item.slug)}">
+          <article class="card ${isArchived ? "card-archived" : ""}" data-slug="${escapeHtml(item.slug)}">
             <div class="card-top">
               <div class="badge-row">
                 <span class="badge ${badgeClass}">${escapeHtml(platform)}</span>
@@ -273,9 +425,10 @@
             </div>
             <div class="tags-list">${tagsHtml}</div>
             <div class="card-actions">
-              <button class="btn btn-primary btn-sm js-open-modal" data-slug="${escapeHtml(item.slug)}" data-tab="spec">阅读 Spec & Plan</button>
-              <button class="btn btn-warning btn-sm js-open-modal" data-slug="${escapeHtml(item.slug)}" data-tab="trigger">一键触发/重跑</button>
+              <button class="btn btn-primary btn-sm js-open-modal" data-slug="${escapeHtml(item.slug)}" data-tab="spec">阅读 Spec & 清单</button>
               ${repoButton}
+              ${archiveBtn}
+              <button class="btn btn-warning btn-sm js-open-modal" data-slug="${escapeHtml(item.slug)}" data-tab="trigger">重跑</button>
             </div>
           </article>
         `;
@@ -287,6 +440,14 @@
         const slug = btn.getAttribute("data-slug");
         const tab = btn.getAttribute("data-tab") || "spec";
         openModal(slug, tab);
+      });
+    });
+
+    container.querySelectorAll(".js-toggle-archive").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const slug = btn.getAttribute("data-slug");
+        const toArchive = btn.getAttribute("data-archive") === "1";
+        handleToggleArchive(slug, toArchive);
       });
     });
   }
@@ -429,7 +590,7 @@
       });
     });
 
-    ["filter-platform", "filter-status"].forEach((id) => {
+    ["filter-platform", "filter-status", "toggle-show-archived"].forEach((id) => {
       document.getElementById(id)?.addEventListener("change", renderDashboard);
     });
     document.getElementById("filter-search")?.addEventListener("input", renderDashboard);

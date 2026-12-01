@@ -50,8 +50,12 @@
         <div id="stat-progress" class="stat-value stat-progress">0</div>
       </div>
       <div class="stat-card">
-        <div class="stat-label">Completed (已推送 GitHub)</div>
+        <div class="stat-label">Completed (待参赛提交)</div>
         <div id="stat-completed" class="stat-value stat-completed">0</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Archived (已完结归档)</div>
+        <div id="stat-archived" class="stat-value stat-archived">0</div>
       </div>
     </section>
 
@@ -65,13 +69,19 @@
           <option value="other">其他</option>
         </select>
         <select id="filter-status" aria-label="按状态筛选">
-          <option value="all">全部状态</option>
+          <option value="active" selected>活跃项目（隐藏已完结）</option>
+          <option value="all">全部状态（含已完结）</option>
           <option value="pending_dev">Pending Dev (待开发)</option>
           <option value="in_progress">In Progress (开发中)</option>
-          <option value="completed">Completed (已完成)</option>
+          <option value="completed">Completed (代码已完成)</option>
+          <option value="archived">Archived (已完结归档)</option>
           <option value="failed">Failed (异常)</option>
         </select>
         <input id="filter-search" class="input" type="search" placeholder="搜索比赛名称、标签或 Slug..." />
+        <label class="toggle-archived">
+          <input id="toggle-show-archived" type="checkbox" />
+          <span>显示已完结 (<strong id="archived-count-inline">0</strong>)</span>
+        </label>
       </div>
       <div class="brand-sub">
         最近更新：<span id="last-updated">-</span>

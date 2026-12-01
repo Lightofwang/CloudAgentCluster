@@ -32,7 +32,7 @@ from ingest_spec import (  # noqa: E402
     slugify,
 )
 
-VALID_STATUSES = {"pending_dev", "in_progress", "completed", "failed"}
+VALID_STATUSES = {"pending_dev", "in_progress", "in_dev", "completed", "archived", "failed"}
 
 
 def default_worker_id() -> str:
@@ -218,13 +218,18 @@ def mark_status(
         target["repo_url"] = repo_url.strip()
     if status == "completed":
         target["completed_at"] = now_iso()
-    elif status == "in_progress":
+        target["archived_at"] = ""
+    elif status == "archived":
+        target["archived_at"] = now_iso()
+    elif status in {"in_progress", "in_dev"}:
+        target["archived_at"] = ""
         if not target.get("claimed_by"):
             target["claimed_by"] = default_worker_id()
         if not target.get("claimed_at"):
             target["claimed_at"] = now_iso()
     elif status == "pending_dev":
         target["completed_at"] = ""
+        target["archived_at"] = ""
         target["claimed_by"] = ""
         target["claimed_at"] = ""
 

@@ -510,6 +510,53 @@ Web3, AI Agent
         self.assertEqual(updated_entry["repo_url"], "https://github.com/test/sub-check")
         self.assertIn("部署公网 URL", sub_file.read_text(encoding="utf-8"))
 
+    def test_10_archive_and_unarchive_workflow(self):
+        """验证标记项目为已完结归档 (archived) 与取消归档全链路，且归档项目绝不会被重新抢单。"""
+        entry = ingest_entry(
+            {
+                "slug": "archive-demo-hack",
+                "title": "Archive Workflow Test",
+                "platform": "devpost",
+                "spec_content": "# Spec",
+                "plan_content": "# Plan",
+            },
+            self.tmp_root,
+        )
+        self.assertEqual(entry["status"], "pending_dev")
+        mark_status("archive-demo-hack", "completed", self.tmp_root, repo_url="https://github.com/Lightofwang/demo")
+
+        # 1. 通过 Issue trigger-dev 标记块归档
+        prev_pass = os.environ.get("HUB_PASSCODE")
+        os.environ["HUB_PASSCODE"] = "archive-test-secret"
+        try:
+            auth_hash = expected_passcode_hash()
+            arch_body = f'<!--TRIGGER_DEV_START-->\n{{"archive_slug": "archive-demo-hack", "auth_hash": "{auth_hash}"}}\n<!--TRIGGER_DEV_END-->'
+            arch_payload = parse_issue_markdown(arch_body)
+            archived = ingest_entry(arch_payload, self.tmp_root, actor="Lightofwang", require_auth=True)
+            self.assertEqual(archived["status"], "archived")
+            self.assertTrue(bool(archived.get("archived_at")))
+            self.assertEqual(archived["repo_url"], "https://github.com/Lightofwang/demo")
+
+            # 确认已归档项目不会被 claim_next_task 误领
+            self.assertIsNone(claim_next_task(self.tmp_root, worker_id="test-worker", local_only=True))
+
+            # 2. 通过取消归档指令恢复为 completed（因为已有 repo_url）
+            unarch_body = f'<!--TRIGGER_DEV_START-->\n{{"unarchive_slug": "archive-demo-hack", "auth_hash": "{auth_hash}"}}\n<!--TRIGGER_DEV_END-->'
+            unarch_payload = parse_issue_markdown(unarch_body)
+            restored = ingest_entry(unarch_payload, self.tmp_root, actor="Lightofwang", require_auth=True)
+            self.assertEqual(restored["status"], "completed")
+            self.assertEqual(restored["archived_at"], "")
+        finally:
+            if prev_pass is None:
+                os.environ.pop("HUB_PASSCODE", None)
+            else:
+                os.environ["HUB_PASSCODE"] = prev_pass
+
+        # 3. 验证 sync_and_queue mark --status archived 直接可用
+        marked = mark_status("archive-demo-hack", "archived", self.tmp_root)
+        self.assertEqual(marked["status"], "archived")
+        self.assertTrue(bool(marked.get("archived_at")))
+
 
 if __name__ == "__main__":
     unittest.main()

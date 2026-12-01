@@ -269,10 +269,13 @@
     return digest;
   }
 
-  async function syncLifecycleActionToCloud(slug, actionType) {
+  async function syncLifecycleActionToCloud(slug, actionType, options = {}) {
+    const deleteCode = Boolean(options.deleteCode);
     const promptMap = {
       archive: `项目 "${slug}" 已在本浏览器立即隐藏！\n如需永久同步为「已完结归档」（跨设备生效），请输入管理员口令（点取消则仅本地隐藏）：`,
-      skip: `项目 "${slug}" 已在本浏览器标记为「不想做」并隐藏！\n如需永久同步到 GitHub（阻止自动开发并跨设备隐藏），请输入管理员口令（点取消则仅本地隐藏）：`,
+      skip: deleteCode
+        ? `项目 "${slug}" 已在本浏览器标记为「不想做」并隐藏（已选择清理主仓库 projects/${slug}/ 代码）！\n如需永久同步到 GitHub 执行清理并跨设备隐藏，请输入管理员口令（点取消则仅本地隐藏）：`
+        : `项目 "${slug}" 已在本浏览器标记为「不想做」并隐藏！\n如需永久同步到 GitHub（阻止自动开发并跨设备隐藏），请输入管理员口令（点取消则仅本地隐藏）：`,
       unarchive: `项目 "${slug}" 已在本浏览器恢复关注！\n如需永久同步到 GitHub 看板，请输入管理员口令（点取消则仅本地生效）：`,
     };
     const digest = requestVerifiedPasscodeHash(promptMap[actionType]);
@@ -288,9 +291,11 @@
       issueTitle = `[Archive] ${slug}`;
       issueDesc = `将比赛 \`${slug}\` 标记为已完结归档 (\`archived\`)，看板默认不再展示。`;
     } else if (actionType === "skip") {
-      payloadObj = { skip_slug: slug, auth_hash: digest };
-      issueTitle = `[Skip] ${slug}`;
-      issueDesc = `将比赛 \`${slug}\` 标记为不想做 (\`skipped\`)，看板默认隐藏且不再自动开发。`;
+      payloadObj = { skip_slug: slug, delete_code: deleteCode, auth_hash: digest };
+      issueTitle = deleteCode ? `[Skip & Clean] ${slug}` : `[Skip] ${slug}`;
+      issueDesc = deleteCode
+        ? `将比赛 \`${slug}\` 标记为不想做 (\`skipped\`)，并从主仓库删除 \`projects/${slug}/\` 代码目录（保留 \`hackathons.json\` 记录防止重复抓取）。`
+        : `将比赛 \`${slug}\` 标记为不想做 (\`skipped\`)，看板默认隐藏且不再自动开发（保留现有代码目录）。`;
     } else {
       payloadObj = { unarchive_slug: slug, auth_hash: digest };
       issueTitle = `[Unarchive] ${slug}`;
@@ -317,7 +322,9 @@
         if (!resp.ok) throw new Error("HTTP " + resp.status);
         const toastMap = {
           archive: `已同步云端归档：${slug}（约 1 分钟后全端生效）`,
-          skip: `已同步云端标记「不想做」：${slug}（约 1 分钟后全端生效）`,
+          skip: deleteCode
+            ? `已同步云端标记「不想做」并清理代码：${slug}（约 1 分钟后全端生效）`
+            : `已同步云端标记「不想做」：${slug}（约 1 分钟后全端生效）`,
           unarchive: `已同步云端恢复关注：${slug}`,
         };
         showToast(toastMap[actionType]);
@@ -333,6 +340,18 @@
   }
 
   function handleLifecycleAction(slug, actionType) {
+    let deleteCode = false;
+    if (actionType === "skip") {
+      const item = state.hackathons.find((h) => h.slug === slug);
+      const rawStatus = String(item?.status || "").toLowerCase();
+      const hasCode = Boolean(item?.repo_url || rawStatus === "completed" || rawStatus === "in_progress" || rawStatus === "in_dev");
+      if (hasCode) {
+        deleteCode = window.confirm(
+          `项目 "${slug}" 已有开发代码，是否同时从主仓库删除 projects/${slug}/ 目录？\n\n· 点击「确定」：标记不想做并清理主仓库代码（Git 历史可随时找回）\n· 点击「取消」：仅在看板隐藏，保留仓库代码`
+        );
+      }
+    }
+
     const localArchived = readSlugSet(LOCAL_ARCHIVE_KEY);
     const localSkipped = readSlugSet(LOCAL_SKIP_KEY);
     const localUnarchived = readSlugSet(LOCAL_UNARCHIVE_KEY);
@@ -353,7 +372,7 @@
     writeSlugSet(LOCAL_SKIP_KEY, localSkipped);
     writeSlugSet(LOCAL_UNARCHIVE_KEY, localUnarchived);
     renderDashboard();
-    syncLifecycleActionToCloud(slug, actionType);
+    syncLifecycleActionToCloud(slug, actionType, { deleteCode });
   }
 
   function renderDashboard() {

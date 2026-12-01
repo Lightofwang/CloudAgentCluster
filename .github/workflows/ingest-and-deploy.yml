@@ -20,6 +20,11 @@ on:
         description: "可选：输入比赛 slug 将其标记为 skipped（不想做，看板默认隐藏且不开发）"
         required: false
         default: ""
+      delete_code:
+        description: "可选：配合 skip_slug 使用，同时删除主仓库 projects/<slug>/ 代码目录"
+        type: boolean
+        required: false
+        default: false
       unarchive_slug:
         description: "可选：输入比赛 slug 将其取消归档/取消跳过，恢复展示"
         required: false
@@ -79,6 +84,7 @@ jobs:
     outputs:
       slug: ${{ steps.run_ingest.outputs.slug }}
       status: ${{ steps.run_ingest.outputs.status }}
+      code_deleted: ${{ steps.run_ingest.outputs.code_deleted }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -101,6 +107,7 @@ jobs:
           RESET_SLUG: ${{ github.event.inputs.reset_slug }}
           ARCHIVE_SLUG: ${{ github.event.inputs.archive_slug }}
           SKIP_SLUG: ${{ github.event.inputs.skip_slug }}
+          DELETE_CODE: ${{ github.event.inputs.delete_code }}
           UNARCHIVE_SLUG: ${{ github.event.inputs.unarchive_slug }}
         run: |
           python3 - <<'PY'
@@ -111,6 +118,7 @@ jobs:
           reset_slug = os.environ.get("RESET_SLUG", "").strip()
           archive_slug = os.environ.get("ARCHIVE_SLUG", "").strip()
           skip_slug = os.environ.get("SKIP_SLUG", "").strip()
+          delete_code = os.environ.get("DELETE_CODE", "").strip().lower() == "true"
           unarchive_slug = os.environ.get("UNARCHIVE_SLUG", "").strip()
           if reset_slug:
               res = subprocess.check_output(
@@ -123,10 +131,10 @@ jobs:
                   text=True,
               )
           elif skip_slug:
-              res = subprocess.check_output(
-                  ["python3", "scripts/ingest_spec.py", "--skip-slug", skip_slug, "--actor", actor],
-                  text=True,
-              )
+              cmd = ["python3", "scripts/ingest_spec.py", "--skip-slug", skip_slug, "--actor", actor]
+              if delete_code:
+                  cmd.append("--delete-code")
+              res = subprocess.check_output(cmd, text=True)
           elif unarchive_slug:
               res = subprocess.check_output(
                   ["python3", "scripts/ingest_spec.py", "--unarchive-slug", unarchive_slug, "--actor", actor],
@@ -153,9 +161,11 @@ jobs:
           data = json.loads(res)
           slug = data["entry"]["slug"]
           status = data["entry"].get("status", "pending_dev")
+          code_deleted = "true" if data["entry"].get("code_deleted") else "false"
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
               fh.write(f"slug={slug}\n")
               fh.write(f"status={status}\n")
+              fh.write(f"code_deleted={code_deleted}\n")
           print(res)
           PY
 
@@ -163,7 +173,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add site/data/
+          git add -A site/data/ projects/
           if git diff --cached --quiet; then
             echo "No changes to commit."
           else
@@ -179,13 +189,17 @@ jobs:
           script: |
             const slug = "${{ steps.run_ingest.outputs.slug }}";
             const status = "${{ steps.run_ingest.outputs.status }}";
+            const codeDeleted = "${{ steps.run_ingest.outputs.code_deleted }}" === "true";
             const owner = context.repo.owner;
             const repo = context.repo.repo;
             const siteUrl = `https://${owner.toLowerCase()}.github.io/${repo}/`;
+            const skipNote = codeDeleted
+              ? `\n- 🗑️ 同时已清理主仓库 \`projects/${slug}/\` 代码目录（可通过 Git 历史随时找回）`
+              : "";
             const msg = status === "archived"
               ? `✅ 已将 \`${slug}\` 标记为 **已完结归档 (\`archived\`)**，看板默认已隐藏该项目！\n\n- **中转网站看板**: ${siteUrl}`
               : status === "skipped"
-                ? `⏭️ 已将 \`${slug}\` 标记为 **不想做 (\`skipped\`)**，看板默认已隐藏且不会触发自动开发！\n\n- **中转网站看板**: ${siteUrl}`
+                ? `⏭️ 已将 \`${slug}\` 标记为 **不想做 (\`skipped\`)**，看板默认已隐藏且不会触发自动开发！${skipNote}\n\n- **中转网站看板**: ${siteUrl}`
                 : `✅ 已完成零 API 自动同步！\n\n- **Slug**: \`${slug}\`\n- **当前状态**: \`${status}\`\n- **中转网站看板**: ${siteUrl}\n- **Spec 直链**: \`${siteUrl}data/specs/${slug}/spec.md\``;
             await github.rest.issues.createComment({
               owner,

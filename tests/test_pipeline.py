@@ -560,7 +560,7 @@ Web3, AI Agent
         self.assertTrue(bool(marked.get("archived_at")))
 
     def test_11_skip_unwanted_project_workflow(self):
-        """验证标记不想做 (skipped) 的指令、防自动开发抢单与恢复关注。"""
+        """验证标记不想做 (skipped) 时可选清理代码、run_project.py 默认隐藏以及恢复关注。"""
         ingest_entry(
             {
                 "slug": "skip-demo-hack",
@@ -571,20 +571,50 @@ Web3, AI Agent
             },
             self.tmp_root,
         )
+        mark_status(
+            "skip-demo-hack",
+            "completed",
+            self.tmp_root,
+            repo_url="https://github.com/Lightofwang/CloudAgentCluster/tree/main/projects/skip-demo-hack",
+        )
+        proj_dir = self.tmp_root / "projects" / "skip-demo-hack"
+        (proj_dir / "backend").mkdir(parents=True, exist_ok=True)
+        (proj_dir / "backend" / "server.py").write_text("# dummy\n", encoding="utf-8")
+
         prev_pass = os.environ.get("HUB_PASSCODE")
         os.environ["HUB_PASSCODE"] = "skip-test-secret"
         try:
             auth_hash = expected_passcode_hash()
-            skip_body = f'<!--TRIGGER_DEV_START-->\n{{"skip_slug": "skip-demo-hack", "auth_hash": "{auth_hash}"}}\n<!--TRIGGER_DEV_END-->'
-            skip_payload = parse_issue_markdown(skip_body)
-            skipped = ingest_entry(skip_payload, self.tmp_root, actor="Lightofwang", require_auth=True)
+
+            # 1. 不删代码直接跳过：目录保留，但 run_project.py list 默认隐藏，加 include_skipped=True 可见
+            skip_keep_body = (
+                '<!--TRIGGER_DEV_START-->\n'
+                f'{{"skip_slug": "skip-demo-hack", "delete_code": false, "auth_hash": "{auth_hash}"}}\n'
+                '<!--TRIGGER_DEV_END-->'
+            )
+            skipped = ingest_entry(parse_issue_markdown(skip_keep_body), self.tmp_root, actor="Lightofwang", require_auth=True)
             self.assertEqual(skipped["status"], "skipped")
             self.assertTrue(bool(skipped.get("skipped_at")))
+            self.assertTrue(proj_dir.exists())
+            self.assertEqual([x["slug"] for x in list_projects(self.tmp_root / "projects")], [])
+            self.assertEqual([x["slug"] for x in list_projects(self.tmp_root / "projects", include_skipped=True)], ["skip-demo-hack"])
 
             # 标记不想做后，绝不会被自动开发抢单
             self.assertIsNone(claim_next_task(self.tmp_root, worker_id="test-worker", local_only=True))
 
-            # 恢复关注后回到 pending_dev（因尚未开发完成）
+            # 2. 选择同时清理主仓库代码：projects/skip-demo-hack 被删除，但 hackathons.json 仍保留防重记录
+            skip_del_body = (
+                '<!--TRIGGER_DEV_START-->\n'
+                f'{{"skip_slug": "skip-demo-hack", "delete_code": true, "auth_hash": "{auth_hash}"}}\n'
+                '<!--TRIGGER_DEV_END-->'
+            )
+            cleaned = ingest_entry(parse_issue_markdown(skip_del_body), self.tmp_root, actor="Lightofwang", require_auth=True)
+            self.assertFalse(proj_dir.exists())
+            self.assertTrue(cleaned.get("code_deleted"))
+            self.assertEqual(cleaned["repo_url"], "")
+            self.assertEqual(cleaned["status"], "skipped")
+
+            # 3. 恢复关注（因主仓库代码已被清理且 repo_url 为空，回到 pending_dev 供重新开发）
             restore_body = f'<!--TRIGGER_DEV_START-->\n{{"unarchive_slug": "skip-demo-hack", "auth_hash": "{auth_hash}"}}\n<!--TRIGGER_DEV_END-->'
             restored = ingest_entry(parse_issue_markdown(restore_body), self.tmp_root, actor="Lightofwang", require_auth=True)
             self.assertEqual(restored["status"], "pending_dev")

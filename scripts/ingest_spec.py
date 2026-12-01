@@ -12,6 +12,7 @@ import hmac
 import json
 import os
 import re
+import shutil
 import sys
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
@@ -119,7 +120,12 @@ def parse_issue_markdown(body: str, title: str = "") -> dict[str, Any]:
         if trigger_json.get("archive_slug"):
             return {"action": "archive", "archive_slug": slugify(str(trigger_json["archive_slug"])), **common_auth}
         if trigger_json.get("skip_slug"):
-            return {"action": "skip", "skip_slug": slugify(str(trigger_json["skip_slug"])), **common_auth}
+            return {
+                "action": "skip",
+                "skip_slug": slugify(str(trigger_json["skip_slug"])),
+                "delete_code": bool(trigger_json.get("delete_code")),
+                **common_auth,
+            }
         if trigger_json.get("unarchive_slug"):
             return {"action": "unarchive", "unarchive_slug": slugify(str(trigger_json["unarchive_slug"])), **common_auth}
 
@@ -238,7 +244,12 @@ def ingest_entry(
     if payload.get("action") == "archive" and payload.get("archive_slug"):
         return archive_slug_status(str(payload["archive_slug"]), root_dir, actor=actor)
     if payload.get("action") == "skip" and payload.get("skip_slug"):
-        return skip_slug_status(str(payload["skip_slug"]), root_dir, actor=actor)
+        return skip_slug_status(
+            str(payload["skip_slug"]),
+            root_dir,
+            actor=actor,
+            delete_code=bool(payload.get("delete_code")),
+        )
     if payload.get("action") == "unarchive" and payload.get("unarchive_slug"):
         return unarchive_slug_status(str(payload["unarchive_slug"]), root_dir, actor=actor)
 
@@ -365,8 +376,13 @@ def archive_slug_status(slug: str, root_dir: Path, actor: str | None = None) -> 
     return target
 
 
-def skip_slug_status(slug: str, root_dir: Path, actor: str | None = None) -> dict[str, Any]:
-    """将指定 slug 标记为 skipped（不想做/已放弃），看板默认隐藏且不再自动开发。"""
+def skip_slug_status(
+    slug: str,
+    root_dir: Path,
+    actor: str | None = None,
+    delete_code: bool = False,
+) -> dict[str, Any]:
+    """将指定 slug 标记为 skipped（不想做/已放弃），看板默认隐藏且不再自动开发；可选清理 projects/<slug>/ 代码。"""
     verify_submission_auth({}, actor=actor, require_auth=False)
     normalized_slug = slugify(slug)
     index_data = load_hackathons_index(root_dir)
@@ -380,6 +396,19 @@ def skip_slug_status(slug: str, root_dir: Path, actor: str | None = None) -> dic
     target["skipped_at"] = now_iso()
     target["claimed_by"] = ""
     target["claimed_at"] = ""
+
+    code_deleted = False
+    if delete_code:
+        projects_root = (root_dir / "projects").resolve()
+        project_dir = (projects_root / normalized_slug).resolve()
+        if project_dir.is_relative_to(projects_root) and project_dir != projects_root and project_dir.exists():
+            shutil.rmtree(project_dir)
+            code_deleted = True
+        repo_url = str(target.get("repo_url") or "")
+        if f"/projects/{normalized_slug}" in repo_url or not repo_url:
+            target["repo_url"] = ""
+            target["completed_at"] = ""
+        target["code_deleted"] = code_deleted or bool(target.get("code_deleted"))
 
     meta_path = root_dir / "site" / "data" / "specs" / normalized_slug / "meta.json"
     if meta_path.exists():
@@ -403,6 +432,7 @@ def unarchive_slug_status(slug: str, root_dir: Path, actor: str | None = None) -
     target["status"] = "completed" if (target.get("repo_url") or target.get("completed_at")) else "pending_dev"
     target["archived_at"] = ""
     target["skipped_at"] = ""
+    target["code_deleted"] = False
 
     meta_path = root_dir / "site" / "data" / "specs" / normalized_slug / "meta.json"
     if meta_path.exists():
@@ -421,6 +451,7 @@ def main() -> int:
     parser.add_argument("--reset-slug", help="将指定 slug 状态重置为 pending_dev")
     parser.add_argument("--archive-slug", help="将指定 slug 标记为 archived（已完结归档，看板默认隐藏）")
     parser.add_argument("--skip-slug", help="将指定 slug 标记为 skipped（不想做/已跳过，看板默认隐藏且不开发）")
+    parser.add_argument("--delete-code", action="store_true", help="配合 --skip-slug 使用：同时删除主仓库中的 projects/<slug>/ 目录")
     parser.add_argument("--unarchive-slug", help="将指定 slug 取消归档或取消跳过，恢复展示")
     parser.add_argument("--actor", default=None, help="提交者 GitHub 用户名（用于权限校验）")
     parser.add_argument("--require-auth", action="store_true", help="强制校验提交口令哈希")
@@ -439,7 +470,7 @@ def main() -> int:
         return 0
 
     if args.skip_slug:
-        entry = skip_slug_status(args.skip_slug, root_dir, actor=args.actor)
+        entry = skip_slug_status(args.skip_slug, root_dir, actor=args.actor, delete_code=args.delete_code)
         print(json.dumps({"action": "skip", "entry": entry}, ensure_ascii=False, indent=2))
         return 0
 

@@ -214,18 +214,38 @@ def ensure_environment(
     return py_exec
 
 
-def list_projects(projects_dir: Path) -> list[dict[str, Any]]:
+def _load_status_map(projects_dir: Path) -> dict[str, str]:
+    index_path = projects_dir.parent / "site" / "data" / "hackathons.json"
+    if not index_path.exists():
+        return {}
+    try:
+        data = json.loads(index_path.read_text(encoding="utf-8"))
+        return {
+            str(item.get("slug")): str(item.get("status") or "unknown").lower()
+            for item in data.get("hackathons", [])
+            if item.get("slug")
+        }
+    except Exception:
+        return {}
+
+
+def list_projects(projects_dir: Path, include_skipped: bool = False) -> list[dict[str, Any]]:
     if not projects_dir.exists():
         return []
+    status_map = _load_status_map(projects_dir)
     results: list[dict[str, Any]] = []
     for p in sorted(projects_dir.iterdir()):
         if not p.is_dir() or p.name.startswith("."):
+            continue
+        status = status_map.get(p.name, "unknown")
+        if not include_skipped and status == "skipped":
             continue
         spec = detect_project_spec(p)
         venv_ready = _venv_python(p).exists() or not bool(spec.get("requirements"))
         results.append(
             {
                 "slug": p.name,
+                "status": status,
                 "runtime": spec.get("runtime", "unknown"),
                 "source": spec.get("source", "unknown"),
                 "requirements": spec.get("requirements") or "none",
@@ -321,6 +341,7 @@ def main() -> int:
 
     p_list = sub.add_parser("list", help="列出 projects/ 下的所有项目及探测到的启动方式")
     p_list.add_argument("--projects-dir", default=str(PROJECTS_DIR))
+    p_list.add_argument("--all", action="store_true", help="包含已标记为 skipped（不想做）的项目")
     p_list.add_argument("--json", action="store_true")
 
     p_prep = sub.add_parser("prepare", help="仅创建独立 .venv、安装依赖并运行初始化脚本")
@@ -346,19 +367,25 @@ def main() -> int:
     projects_dir = Path(args.projects_dir).resolve()
 
     if args.command == "list":
-        items = list_projects(projects_dir)
+        items = list_projects(projects_dir, include_skipped=args.all)
         if args.json:
             print(json.dumps(items, ensure_ascii=False, indent=2))
         else:
             if not items:
-                print("projects/ 目录下暂无项目。")
+                print("projects/ 目录下暂无可显示的活跃项目。")
             for item in items:
                 ready_str = "已就绪" if item["venv_ready"] else "需首次安装依赖"
                 cmd_preview = " ".join(item["start"]) if item["start"] else "未识别"
+                status_tag = f" · {item['status']}" if item.get("status") not in ("", "unknown") else ""
                 print(
-                    f"- {item['slug']} [{item['runtime']} · {ready_str}]\n"
+                    f"- {item['slug']} [{item['runtime']} · {ready_str}{status_tag}]\n"
                     f"  启动命令: {cmd_preview}"
                 )
+            if not args.all:
+                all_items = list_projects(projects_dir, include_skipped=True)
+                hidden_skipped = len(all_items) - len(items)
+                if hidden_skipped > 0:
+                    print(f"（已隐藏 {hidden_skipped} 个 skipped 项目，加 --all 查看）")
         return 0
 
     if args.command == "prepare":

@@ -15,11 +15,10 @@
 
 - **配置 Muse AI 与开启 GitHub Pages**：详见 [docs/muse-ai-playbook.md](docs/muse-ai-playbook.md)
 - **Antigravity 自动研发规范 Skill**：详见 [.agent/skills/hackathon-auto-dev/SKILL.md](.agent/skills/hackathon-auto-dev/SKILL.md)
-- **端到端示例全栈项目**：[projects/demo-ai-agent-copilot/](projects/demo-ai-agent-copilot/)
+- **一键启动已开发项目**：`python scripts/run_project.py list` / `python scripts/run_project.py start <slug>`
 
-## 运行全部自动化测试
+## 运行自动化测试
 
 ```powershell
 python -m unittest discover -s tests -p "test_*.py" -v
-python -m unittest discover -s projects/demo-ai-agent-copilot/tests -p "test_*.py" -v
 ```

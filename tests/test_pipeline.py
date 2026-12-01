@@ -258,7 +258,7 @@ Web3, AI Agent
             self.assertEqual(res.returncode, 0, msg=res.stderr)
             items = json.loads(res.stdout)
             self.assertGreaterEqual(len(items), 1)
-            self.assertIn("demo-ai-agent-copilot", [item["slug"] for item in items])
+            self.assertTrue(all(item.get("slug") for item in items))
         finally:
             server.shutdown()
             server.server_close()
@@ -417,8 +417,7 @@ Web3, AI Agent
     def test_08_run_project_detection_and_run_json(self):
         """验证统一启动器 run_project.py 对现有真实项目与 run.json 的探测及空闲端口分配。"""
         items = {item["slug"]: item for item in list_projects(ROOT_DIR / "projects")}
-        self.assertIn("demo-ai-agent-copilot", items)
-        self.assertEqual(items["demo-ai-agent-copilot"]["start"], ["{python}", "backend/server.py"])
+        self.assertGreaterEqual(len(items), 1)
 
         # 验证真实存在的多形态项目均可正确探测
         if "devpost-skys-the-limit-2026" in items:
@@ -446,10 +445,13 @@ Web3, AI Agent
         self.assertEqual(spec["source"], "run.json")
         self.assertEqual(spec["runtime"], "node")
 
-        # 验证端口探测与 dry-run 启动
+        # 验证端口探测与临时标准库项目 dry-run 启动
+        py_proj = self.tmp_root / "projects" / "py-stdlib-app"
+        (py_proj / "backend").mkdir(parents=True, exist_ok=True)
+        (py_proj / "backend" / "server.py").write_text("# dummy server\n", encoding="utf-8")
         free_port = find_free_port("127.0.0.1", preferred=18900)
         self.assertGreaterEqual(free_port, 18900)
-        exit_code = start_project("demo-ai-agent-copilot", ROOT_DIR / "projects", preferred_port=18900, dry_run=True)
+        exit_code = start_project("py-stdlib-app", self.tmp_root / "projects", preferred_port=18900, dry_run=True)
         self.assertEqual(exit_code, 0)
 
     def test_09_submission_checklist_ingest_and_submission_only_mode(self):

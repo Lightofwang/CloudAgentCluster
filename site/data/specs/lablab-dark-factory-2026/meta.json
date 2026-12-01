@@ -13,18 +13,20 @@
     "Multi-Agent"
   ],
   "match_score": 70,
-  "status": "completed",
+  "status": "skipped",
   "spec_path": "data/specs/lablab-dark-factory-2026/spec.md",
   "plan_path": "data/specs/lablab-dark-factory-2026/plan.md",
   "submission_path": "data/specs/lablab-dark-factory-2026/submission.md",
   "project_type": "fullstack-web",
   "summary": "为 Dark Factory 统一任务打造可复用的多智能体编码工厂：三席位通用 mandate、阶段测试看板与零付费全栈脚手架，离线容器可运行。",
   "submitted_by": "Lightofwang",
-  "repo_url": "https://github.com/Lightofwang/CloudAgentCluster/tree/main/projects/lablab-dark-factory-2026",
+  "repo_url": "",
   "fallback_path": "projects/lablab-dark-factory-2026",
   "created_at": "2026-12-01T09:17:37+08:00",
-  "completed_at": "2026-12-01T09:33:41+08:00",
-  "claimed_by": "ec2-worker",
-  "claimed_at": "2026-12-01T09:28:23+08:00",
-  "archived_at": ""
+  "completed_at": "",
+  "claimed_by": "",
+  "claimed_at": "",
+  "archived_at": "",
+  "skipped_at": "2026-12-01T18:14:50+08:00",
+  "code_deleted": true
 }

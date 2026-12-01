@@ -255,9 +255,137 @@
     return raw;
   }
 
+  function getStoredPasscodeHash() {
+    const ls = (localStorage.getItem(SESSION_PASS_HASH_KEY) || "").trim();
+    if (ls === EXPECTED_PASSCODE_HASH) return ls;
+    const ss = (sessionStorage.getItem(SESSION_PASS_HASH_KEY) || "").trim();
+    if (ss === EXPECTED_PASSCODE_HASH) {
+      localStorage.setItem(SESSION_PASS_HASH_KEY, ss);
+      return ss;
+    }
+    return "";
+  }
+
+  function refreshSyncButtonBadge() {
+    const btn = document.getElementById("btn-sync-settings");
+    if (!btn) return;
+    const hasToken = Boolean((localStorage.getItem("cloudagentcluster_gh_token") || "").trim());
+    const hasPass = Boolean(getStoredPasscodeHash());
+    if (hasToken && hasPass) {
+      btn.textContent = "⚙ 云端直写已就绪";
+      btn.classList.add("btn-success");
+    } else if (hasToken || hasPass) {
+      btn.textContent = "⚙ 云端同步 (未完整)";
+      btn.classList.remove("btn-success");
+    } else {
+      btn.textContent = "⚙ 配置云端直写";
+      btn.classList.remove("btn-success");
+    }
+  }
+
+  function openSyncSettingsModal(hintMessage = "") {
+    const modal = document.getElementById("sync-modal");
+    const titleEl = document.getElementById("sync-modal-title");
+    const subEl = document.getElementById("sync-modal-subtitle");
+    const bodyEl = document.getElementById("sync-modal-body");
+    if (!modal || !bodyEl) return;
+
+    const currentToken = (localStorage.getItem("cloudagentcluster_gh_token") || "").trim();
+    const hasPass = Boolean(getStoredPasscodeHash());
+
+    titleEl.textContent = "云端同步设置（免跳转直接改远端 JSON）";
+    subEl.textContent = "凭据仅保存在你本机浏览器的 localStorage，不会上传到任何第三方服务器";
+    bodyEl.innerHTML = `
+      ${hintMessage ? `<div class="notice">${escapeHtml(hintMessage)}</div>` : ""}
+      <div class="form-field">
+        <label for="sync-token-input">GitHub Personal Access Token (PAT) ${currentToken ? "✅ 已保存" : "· 未配置"}</label>
+        <input id="sync-token-input" class="input" type="password" value="${escapeHtml(currentToken)}" placeholder="粘贴 github_pat_... 或 ghp_...（需 CloudAgentCluster 的 Issues 读写权限）" />
+        <small>配置后，在看板点击「✓ 标记已完结」或「✕ 不想做」将直接通过 GitHub API 静默修改远端 hackathons.json。</small>
+      </div>
+      <div class="form-field">
+        <label for="sync-passcode-input">管理员提交口令 ${hasPass ? "✅ 已验证缓存" : "· 未验证"}</label>
+        <input id="sync-passcode-input" class="input" type="password" placeholder="${hasPass ? "已验证（如需更换可重新输入）" : "请输入管理员口令"}" />
+        <small>仅保存单向 SHA-256 哈希，不保存明文；验证一次后长期有效。</small>
+      </div>
+      <div class="form-actions">
+        <button id="btn-save-sync-settings" type="button" class="btn btn-primary btn-sm">保存并验证</button>
+        <button id="btn-clear-sync-settings" type="button" class="btn btn-danger-soft btn-sm">清除本地凭据</button>
+      </div>
+    `;
+
+    document.getElementById("btn-save-sync-settings")?.addEventListener("click", () => {
+      const tokenVal = (document.getElementById("sync-token-input")?.value || "").trim();
+      const passVal = (document.getElementById("sync-passcode-input")?.value || "").trim();
+      if (passVal) {
+        const digest = verifyPasscodeInput(passVal);
+        if (!digest) {
+          showToast("管理员口令不正确，请重新检查");
+          return;
+        }
+        localStorage.setItem(SESSION_PASS_HASH_KEY, digest);
+        sessionStorage.setItem(SESSION_PASS_HASH_KEY, digest);
+      }
+      if (tokenVal) {
+        localStorage.setItem("cloudagentcluster_gh_token", tokenVal);
+      } else {
+        localStorage.removeItem("cloudagentcluster_gh_token");
+      }
+      refreshSyncButtonBadge();
+      modal.classList.remove("open");
+      showToast(tokenVal ? "已保存 GitHub Token，后续点按钮将直接改写远端 JSON" : "已更新设置");
+    });
+
+    document.getElementById("btn-clear-sync-settings")?.addEventListener("click", () => {
+      localStorage.removeItem("cloudagentcluster_gh_token");
+      localStorage.removeItem(SESSION_PASS_HASH_KEY);
+      sessionStorage.removeItem(SESSION_PASS_HASH_KEY);
+      refreshSyncButtonBadge();
+      modal.classList.remove("open");
+      showToast("已清除本地 Token 与口令缓存");
+    });
+
+    modal.classList.add("open");
+  }
+
+  function openManualConfirmSyncModal(slug, actionType, issueUrl, reasonText) {
+    const modal = document.getElementById("sync-modal");
+    const titleEl = document.getElementById("sync-modal-title");
+    const subEl = document.getElementById("sync-modal-subtitle");
+    const bodyEl = document.getElementById("sync-modal-body");
+    if (!modal || !bodyEl) {
+      window.open(issueUrl, "_blank", "noopener");
+      return;
+    }
+
+    const labelMap = {
+      archive: "标记为已完结 (archived)",
+      skip: "标记为不想做 (skipped)",
+      unarchive: "恢复关注",
+    };
+    titleEl.textContent = `确认同步到 GitHub：${slug}`;
+    subEl.textContent = `操作：${labelMap[actionType] || actionType}`;
+    bodyEl.innerHTML = `
+      <div class="notice">
+        <strong>注意：目前仅在当前浏览器中隐藏，远端 <code>hackathons.json</code> 尚未修改！</strong><br/>
+        ${escapeHtml(reasonText || "请点击下方按钮前往 GitHub 提交一次确认（Submit new issue），GitHub Actions 会自动改掉 JSON 并关闭该 Issue，Muse 之后就不会再提醒你了。")}
+      </div>
+      <div class="form-actions">
+        <a id="link-confirm-github-sync" href="${escapeHtml(issueUrl)}" target="_blank" rel="noopener" class="btn btn-primary btn-sm">前往 GitHub 确认并永久改写 JSON ↗</a>
+        <button id="btn-goto-sync-settings" type="button" class="btn btn-sm">⚙ 配置 Token（以后免跳转直改）</button>
+      </div>
+    `;
+    document.getElementById("link-confirm-github-sync")?.addEventListener("click", () => {
+      modal.classList.remove("open");
+    });
+    document.getElementById("btn-goto-sync-settings")?.addEventListener("click", () => {
+      openSyncSettingsModal("配置好 GitHub PAT 后，在看板点按钮即可直接修改远端 JSON，无需再手动打开 GitHub 页面。");
+    });
+    modal.classList.add("open");
+  }
+
   function requestVerifiedPasscodeHash(promptText) {
-    const cached = sessionStorage.getItem(SESSION_PASS_HASH_KEY);
-    if (cached && cached === EXPECTED_PASSCODE_HASH) return cached;
+    const cached = getStoredPasscodeHash();
+    if (cached) return cached;
     const code = window.prompt(promptText);
     if (code === null) return null;
     const digest = verifyPasscodeInput(code);
@@ -265,7 +393,9 @@
       showToast("口令错误：仅已完成本地隐藏，未同步云端");
       return false;
     }
+    localStorage.setItem(SESSION_PASS_HASH_KEY, digest);
     sessionStorage.setItem(SESSION_PASS_HASH_KEY, digest);
+    refreshSyncButtonBadge();
     return digest;
   }
 
@@ -302,10 +432,12 @@
       issueDesc = `取消归档/取消跳过比赛 \`${slug}\`，恢复在看板活跃列表展示。`;
     }
     const issueBody = `<!--TRIGGER_DEV_START-->\n${JSON.stringify(payloadObj)}\n<!--TRIGGER_DEV_END-->\n\n${issueDesc}`;
+    const issueUrl = `https://github.com/${owner}/${repo}/issues/new?labels=trigger-dev&title=${encodeURIComponent(issueTitle)}&body=${encodeURIComponent(issueBody)}`;
 
     const savedToken = (localStorage.getItem("cloudagentcluster_gh_token") || "").trim();
     if (savedToken) {
       try {
+        showToast(`正在直连 GitHub 同步 ${slug} ...`);
         const resp = await fetch(`https://api.github.com/repos/${owner}/${repo}/issues`, {
           method: "POST",
           headers: {
@@ -321,22 +453,26 @@
         });
         if (!resp.ok) throw new Error("HTTP " + resp.status);
         const toastMap = {
-          archive: `已同步云端归档：${slug}（约 1 分钟后全端生效）`,
+          archive: `✅ 已同步云端归档：${slug}（约 1 分钟后 hackathons.json 与 Muse 生效）`,
           skip: deleteCode
-            ? `已同步云端标记「不想做」并清理代码：${slug}（约 1 分钟后全端生效）`
-            : `已同步云端标记「不想做」：${slug}（约 1 分钟后全端生效）`,
-          unarchive: `已同步云端恢复关注：${slug}`,
+            ? `✅ 已同步云端「不想做」并清理代码：${slug}（约 1 分钟后生效）`
+            : `✅ 已同步云端「不想做」：${slug}（约 1 分钟后 hackathons.json 与 Muse 生效）`,
+          unarchive: `✅ 已同步云端恢复关注：${slug}（约 1 分钟后生效）`,
         };
         showToast(toastMap[actionType]);
         return;
       } catch (err) {
-        showToast("API 直写失败，将打开 GitHub 确认页：" + err.message);
+        openManualConfirmSyncModal(slug, actionType, issueUrl, `GitHub API 直写失败（${err.message}），请点击下方按钮手动确认提交以改写远端 JSON。`);
+        return;
       }
     }
 
-    const issueUrl = `https://github.com/${owner}/${repo}/issues/new?labels=trigger-dev&title=${encodeURIComponent(issueTitle)}&body=${encodeURIComponent(issueBody)}`;
-    window.open(issueUrl, "_blank", "noopener");
-    showToast("已打开 GitHub 确认页，点击 Submit new issue 即可永久同步并自动关闭 Issue");
+    openManualConfirmSyncModal(
+      slug,
+      actionType,
+      issueUrl,
+      "你尚未配置 GitHub PAT Token，无法静默修改远端文件。点击下方按钮跳转到 GitHub 点 Submit 即可永久更新 JSON，或配置一次 Token 以后全自动静默直改。"
+    );
   }
 
   function handleLifecycleAction(slug, actionType) {
@@ -445,12 +581,17 @@
           ? `badge-${platform}`
           : "badge-other";
         const status = getEffectiveStatus(item);
+        const rawStatus = (item.status || "pending_dev").toLowerCase();
+        const isPendingCloudSync = status !== rawStatus;
         const isHiddenState = status === "archived" || status === "skipped";
         const tagsHtml = (item.tags || [])
           .map((t) => `<span class="tag">${escapeHtml(t)}</span>`)
           .join("");
         const repoButton = item.repo_url
           ? `<a href="${escapeHtml(item.repo_url)}" target="_blank" rel="noopener" class="btn btn-success btn-sm">查看 GitHub 代码 ↗</a>`
+          : "";
+        const pendingSyncBadge = isPendingCloudSync
+          ? `<span class="badge status-pending_dev">待云端同步</span>`
           : "";
         const lifecycleBtns = isHiddenState
           ? `<button class="btn btn-muted btn-sm js-lifecycle" data-slug="${escapeHtml(item.slug)}" data-action="unarchive">↩ 恢复关注</button>`
@@ -463,6 +604,7 @@
               <div class="badge-row">
                 <span class="badge ${badgeClass}">${escapeHtml(platform)}</span>
                 <span class="badge status-${escapeHtml(status)}">${escapeHtml(statusLabels[status] || status)}</span>
+                ${pendingSyncBadge}
               </div>
               <span class="score-pill">匹配度 ${escapeHtml(item.match_score || 90)}分</span>
             </div>
@@ -632,7 +774,20 @@
   function initDashboardPage() {
     if (!document.getElementById("cards-container")) return;
 
+    refreshSyncButtonBadge();
     loadConfigAndData().then(() => renderDashboard());
+
+    document.getElementById("btn-sync-settings")?.addEventListener("click", () => {
+      openSyncSettingsModal();
+    });
+    document.getElementById("btn-close-sync-modal")?.addEventListener("click", () => {
+      document.getElementById("sync-modal").classList.remove("open");
+    });
+    document.getElementById("sync-modal")?.addEventListener("click", (e) => {
+      if (e.target.id === "sync-modal") {
+        document.getElementById("sync-modal").classList.remove("open");
+      }
+    });
 
     document.getElementById("btn-refresh")?.addEventListener("click", () => {
       loadConfigAndData().then(() => {

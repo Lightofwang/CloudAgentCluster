@@ -1,1 +1,0 @@
-"""FactoryFloor automated test suite."""

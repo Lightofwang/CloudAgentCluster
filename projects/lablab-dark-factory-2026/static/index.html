@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FactoryFloor — Dark Factory Command Cockpit</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="topbar-brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="3" y="3" width="7" height="7" rx="1"></rect>
+            <rect x="14" y="3" width="7" height="7" rx="1"></rect>
+            <rect x="3" y="14" width="7" height="7" rx="1"></rect>
+            <path d="M14 17.5h7M17.5 14v7"></path>
+          </svg>
+        </div>
+        <div>
+          <h1 class="brand-title">FACTORYFLOOR</h1>
+          <p class="brand-subtitle">Multi-Agent Dark Factory Command Cockpit</p>
+        </div>
+      </div>
+
+      <nav class="nav-tabs" aria-label="Cockpit Views">
+        <button class="nav-tab active" data-view="overview" type="button">Overview</button>
+        <button class="nav-tab" data-view="pipeline" type="button">Pipeline</button>
+        <button class="nav-tab" data-view="stages" type="button">Stages</button>
+        <button class="nav-tab" data-view="deliverables" type="button">Deliverables</button>
+      </nav>
+
+      <div class="topbar-actions">
+        <span id="health-pill" class="badge badge-gray">Connecting...</span>
+        <button id="refresh-btn" class="btn btn-secondary btn-sm" type="button">Refresh</button>
+      </div>
+    </header>
+
+    <div id="global-error" class="alert-banner alert-error hidden" role="alert">
+      <span id="global-error-text">Unable to reach FactoryFloor API.</span>
+      <button id="global-retry-btn" class="btn btn-sm btn-danger" type="button">Retry</button>
+    </div>
+
+    <main class="main-content">
+      <!-- VIEW 1: OVERVIEW -->
+      <section id="view-overview" class="view-panel active">
+        <div class="stats-grid" id="overview-stats"></div>
+
+        <div class="overview-split">
+          <section class="panel">
+            <div class="panel-header">
+              <div>
+                <h2>Agent Seats &amp; Mandates</h2>
+                <p class="panel-sub">Read-only role boundaries from <code>mandates/</code></p>
+              </div>
+            </div>
+            <div id="seats-list" class="seats-stack"></div>
+          </section>
+
+          <section class="panel">
+            <div class="panel-header panel-header-wrap">
+              <div>
+                <h2>Factory Event Stream</h2>
+                <p class="panel-sub">Reverse-chronological operational log</p>
+              </div>
+              <div class="filters-row">
+                <select id="filter-event-seat" aria-label="Filter events by seat">
+                  <option value="">All Seats</option>
+                  <option value="planner">planner</option>
+                  <option value="builder">builder</option>
+                  <option value="verifier">verifier</option>
+                  <option value="system">system</option>
+                </select>
+                <select id="filter-event-type" aria-label="Filter events by type">
+                  <option value="">All Types</option>
+                  <option value="claim">claim</option>
+                  <option value="transition">transition</option>
+                  <option value="test_result">test_result</option>
+                  <option value="delivery">delivery</option>
+                  <option value="note">note</option>
+                </select>
+              </div>
+            </div>
+            <div id="events-list" class="events-feed"></div>
+          </section>
+        </div>
+      </section>
+
+      <!-- VIEW 2: PIPELINE -->
+      <section id="view-pipeline" class="view-panel">
+        <div class="toolbar">
+          <div class="toolbar-left">
+            <h2>Work Item Pipeline</h2>
+            <select id="filter-pipeline-assignee" aria-label="Filter work items by assignee">
+              <option value="">All Assignees</option>
+              <option value="planner">planner</option>
+              <option value="builder">builder</option>
+              <option value="verifier">verifier</option>
+            </select>
+          </div>
+          <button id="open-create-item-btn" class="btn btn-primary" type="button">+ New Work Item</button>
+        </div>
+        <div id="kanban-board" class="kanban-board"></div>
+      </section>
+
+      <!-- VIEW 3: STAGES -->
+      <section id="view-stages" class="view-panel">
+        <div class="panel">
+          <div class="panel-header">
+            <div>
+              <h2>Stage Verification Board</h2>
+              <p class="panel-sub">Stages with failing tests are highlighted; Verifier posts pass/fail counts here</p>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Stage</th>
+                  <th>Total</th>
+                  <th>Passed</th>
+                  <th>Failed</th>
+                  <th>Status</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="stages-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 4: DELIVERABLES -->
+      <section id="view-deliverables" class="view-panel">
+        <div id="deliverables-banner" class="alert-banner hidden"></div>
+        <div class="panel">
+          <div class="panel-header">
+            <div>
+              <h2>Submission Deliverables Checklist</h2>
+              <p class="panel-sub">Verify all 5 required hackathon artifacts before submission</p>
+            </div>
+          </div>
+          <div id="deliverables-list" class="deliverables-grid"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- WORK ITEM DETAIL DRAWER -->
+  <div id="drawer-backdrop" class="backdrop hidden"></div>
+  <aside id="work-item-drawer" class="drawer hidden" aria-labelledby="drawer-title">
+    <div class="drawer-header">
+      <div>
+        <span id="drawer-id" class="mono-tag"></span>
+        <h3 id="drawer-title">Work Item</h3>
+      </div>
+      <button id="close-drawer-btn" class="btn btn-secondary btn-sm" type="button">Close</button>
+    </div>
+    <div id="drawer-error" class="alert-banner alert-error hidden"></div>
+    <div id="drawer-body" class="drawer-body"></div>
+  </aside>
+
+  <!-- MODAL FOR CREATE WORK ITEM / MANDATE / STAGE RESULTS -->
+  <div id="modal-backdrop" class="backdrop hidden"></div>
+  <div id="app-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="modal-header">
+      <h3 id="modal-title">Dialog</h3>
+      <button id="close-modal-btn" class="btn btn-secondary btn-sm" type="button">Close</button>
+    </div>
+    <div id="modal-error" class="alert-banner alert-error hidden"></div>
+    <div id="modal-body" class="modal-body"></div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

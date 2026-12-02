@@ -6,7 +6,20 @@
   <title>CloudAgentCluster Hub — Hackathon Spec & 自动研发看板</title>
   <link rel="stylesheet" href="assets/style.css" />
 </head>
-<body>
+<body class="is-locked">
+  <div id="auth-gate" class="auth-gate" role="dialog" aria-modal="true" aria-labelledby="auth-gate-title">
+    <div class="auth-card">
+      <div class="auth-icon">🔒</div>
+      <h1 id="auth-gate-title" class="auth-title">CloudAgentCluster Hub</h1>
+      <p class="auth-sub">私有控制台 · 请输入管理员密码以解锁访问</p>
+      <form id="auth-gate-form" class="auth-form">
+        <input id="auth-gate-input" class="input" type="password" required autocomplete="current-password" placeholder="请输入管理员密码..." />
+        <div id="auth-gate-error" class="auth-error"></div>
+        <button id="auth-gate-submit" type="submit" class="btn btn-primary">解锁控制台</button>
+      </form>
+    </div>
+  </div>
+
   <header class="topbar">
     <div class="topbar-inner">
       <div class="brand">
@@ -18,8 +31,9 @@
       </div>
       <nav class="nav-actions">
         <a href="index.html" class="btn btn-primary btn-sm">任务看板</a>
+        <a href="submit.html" class="btn btn-sm">+ 提交 Spec</a>
         <button id="btn-sync-settings" type="button" class="btn btn-sm">⚙ 云端同步设置</button>
-        <button id="btn-admin-entry" type="button" class="btn btn-sm">管理员入口</button>
+        <button id="btn-lock-site" type="button" class="btn btn-sm">🔒 锁定</button>
         <a id="nav-repo-link" href="https://github.com/Lightofwang/CloudAgentCluster" target="_blank" rel="noopener" class="btn btn-sm">GitHub 仓库</a>
       </nav>
     </div>

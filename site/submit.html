@@ -6,7 +6,20 @@
   <title>提交 Spec & Plan — CloudAgentCluster Hub</title>
   <link rel="stylesheet" href="assets/style.css" />
 </head>
-<body>
+<body class="is-locked">
+  <div id="auth-gate" class="auth-gate" role="dialog" aria-modal="true" aria-labelledby="auth-gate-title">
+    <div class="auth-card">
+      <div class="auth-icon">🔒</div>
+      <h1 id="auth-gate-title" class="auth-title">CloudAgentCluster 提交工作台</h1>
+      <p class="auth-sub">私有控制台 · 请输入管理员密码以解锁提交</p>
+      <form id="auth-gate-form" class="auth-form">
+        <input id="auth-gate-input" class="input" type="password" required autocomplete="current-password" placeholder="请输入管理员密码..." />
+        <div id="auth-gate-error" class="auth-error"></div>
+        <button id="auth-gate-submit" type="submit" class="btn btn-primary">解锁工作台</button>
+      </form>
+    </div>
+  </div>
+
   <header class="topbar">
     <div class="topbar-inner">
       <div class="brand">
@@ -19,6 +32,7 @@
       <nav class="nav-actions">
         <a href="index.html" class="btn btn-sm">← 返回任务看板</a>
         <button id="btn-fill-sample" type="button" class="btn btn-sm">填充示例模板</button>
+        <button id="btn-lock-site" type="button" class="btn btn-sm">🔒 锁定</button>
       </nav>
     </div>
   </header>
@@ -30,8 +44,8 @@
 
     <form id="spec-submit-form" class="form-panel">
       <div class="form-field">
-        <label for="submit-passcode">安全提交口令 (Passcode) *</label>
-        <input id="submit-passcode" name="passcode" class="input" type="password" required placeholder="请输入专属提交口令，或通过 URL ?key=... 自动填入" />
+        <label for="submit-passcode">安全提交口令 (Passcode)</label>
+        <input id="submit-passcode" name="passcode" class="input" type="password" placeholder="已解锁全局密码锁时可留空，或通过 URL ?key=... 自动填入" />
         <small>校验通过后才会生成带签名摘要的提交载荷。</small>
       </div>
       <div class="form-grid">

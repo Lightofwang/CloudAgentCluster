@@ -971,16 +971,6 @@
       });
     });
 
-    document.getElementById("btn-admin-entry")?.addEventListener("click", () => {
-      const code = window.prompt("请输入管理员提交口令（用于解锁 Spec/Plan 提交工作台）：");
-      if (code === null) return;
-      if (verifyPasscodeInput(code)) {
-        window.location.href = `submit.html?key=${encodeURIComponent(code.trim())}`;
-      } else {
-        showToast("口令错误：仅限仓库管理员进入提交工作台");
-      }
-    });
-
     document.getElementById("btn-toggle-raw")?.addEventListener("click", () => {
       state.showRaw = !state.showRaw;
       renderModalContent();
@@ -989,6 +979,7 @@
 
   function collectFormPayload() {
     const passcode = (document.getElementById("submit-passcode")?.value || "").trim();
+    const auth_hash = passcode ? sha256Hex(passcode) : getStoredPasscodeHash();
     const title = document.getElementById("hackathon-title").value.trim();
     const rawSlug = document.getElementById("hackathon-slug").value.trim();
     const slug = rawSlug ? slugify(rawSlug) : slugify(title);
@@ -1009,7 +1000,7 @@
 
     return {
       passcode,
-      auth_hash: passcode ? sha256Hex(passcode) : "",
+      auth_hash,
       submitted_by: state.config.github_owner || "Lightofwang",
       slug,
       title,
@@ -1077,7 +1068,10 @@
   }
 
   function validatePayload(payload) {
-    if (!verifyPasscodeInput(payload.passcode)) {
+    const passcodeOk = payload.passcode
+      ? Boolean(verifyPasscodeInput(payload.passcode))
+      : payload.auth_hash === EXPECTED_PASSCODE_HASH;
+    if (!passcodeOk) {
       showToast("未授权：提交口令不正确，已阻止生成提交载荷");
       return false;
     }
@@ -1229,8 +1223,89 @@
     });
   }
 
+  function initAuthGate(onUnlocked) {
+    const gate = document.getElementById("auth-gate");
+    const form = document.getElementById("auth-gate-form");
+    const input = document.getElementById("auth-gate-input");
+    const errEl = document.getElementById("auth-gate-error");
+
+    const unlockApp = (rawPasscode) => {
+      document.body.classList.remove("is-locked");
+      if (errEl) errEl.textContent = "";
+      if (input) input.value = "";
+      const submitPassInput = document.getElementById("submit-passcode");
+      if (submitPassInput && rawPasscode && !submitPassInput.value) {
+        submitPassInput.value = rawPasscode;
+      }
+      onUnlocked();
+    };
+
+    const lockBtn = document.getElementById("btn-lock-site");
+    lockBtn?.addEventListener("click", () => {
+      localStorage.removeItem(SESSION_PASS_HASH_KEY);
+      sessionStorage.removeItem(SESSION_PASS_HASH_KEY);
+      refreshSyncButtonBadge();
+      document.getElementById("spec-modal")?.classList.remove("open");
+      document.getElementById("sync-modal")?.classList.remove("open");
+      document.body.classList.add("is-locked");
+      if (errEl) errEl.textContent = "";
+      if (input) {
+        input.value = "";
+        input.focus();
+      }
+    });
+
+    if (!gate || !form || !input) {
+      onUnlocked();
+      return;
+    }
+
+    const params = new URLSearchParams(window.location.search);
+    const keyParam = (params.get("key") || "").trim();
+    if (keyParam) {
+      const digest = verifyPasscodeInput(keyParam);
+      if (digest) {
+        localStorage.setItem(SESSION_PASS_HASH_KEY, digest);
+        sessionStorage.setItem(SESSION_PASS_HASH_KEY, digest);
+        unlockApp(keyParam);
+        return;
+      }
+      if (errEl) errEl.textContent = "URL 中的访问口令不正确，请重新输入管理员密码。";
+    } else if (getStoredPasscodeHash()) {
+      unlockApp("");
+      return;
+    }
+
+    input.focus();
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const raw = input.value.trim();
+      const digest = verifyPasscodeInput(raw);
+      if (!digest) {
+        if (errEl) errEl.textContent = "密码错误，请重试。";
+        input.value = "";
+        input.focus();
+        return;
+      }
+      localStorage.setItem(SESSION_PASS_HASH_KEY, digest);
+      sessionStorage.setItem(SESSION_PASS_HASH_KEY, digest);
+      unlockApp(raw);
+    });
+  }
+
   document.addEventListener("DOMContentLoaded", () => {
-    initDashboardPage();
-    initSubmitPage();
+    let appInitialized = false;
+    initAuthGate(() => {
+      if (!appInitialized) {
+        appInitialized = true;
+        initDashboardPage();
+        initSubmitPage();
+      } else {
+        refreshSyncButtonBadge();
+        if (document.getElementById("cards-container")) {
+          loadConfigAndData().then(() => renderDashboard());
+        }
+      }
+    });
   });
 })();

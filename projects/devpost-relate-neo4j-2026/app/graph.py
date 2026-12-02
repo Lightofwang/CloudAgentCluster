@@ -11,6 +11,7 @@ import concurrent.futures
 import os
 import queue
 import re
+import shutil
 import threading
 import time
 from pathlib import Path
@@ -138,6 +139,29 @@ class RelateManager:
                     fut.set_result(True)
                 except Exception as exc:
                     fut.set_exception(exc)
+            elif action == "export_snapshot":
+                dest_path = payload
+                try:
+                    if self.store_path == ":memory:":
+                        raise FileNotFoundError("In-memory store cannot be exported as a file.")
+                    src = Path(self.store_path).resolve()
+                    try:
+                        conn.flush()
+                    except Exception:
+                        pass
+                    # Close connection briefly to ensure all buffers are flushed and
+                    # release exclusive file locks (required on Windows) before copying.
+                    conn.close()
+                    try:
+                        if not src.exists() or src.stat().st_size == 0:
+                            raise FileNotFoundError("Store file does not exist yet.")
+                        shutil.copy2(src, dest_path)
+                        size = Path(dest_path).stat().st_size
+                    finally:
+                        conn = relate.connect(self.store_path)
+                    fut.set_result(size)
+                except Exception as exc:
+                    fut.set_exception(exc)
             elif action == "close":
                 try:
                     conn.close()
@@ -184,6 +208,14 @@ class RelateManager:
             raise RuntimeError("RelateManager is closed")
         fut: concurrent.futures.Future = concurrent.futures.Future()
         self._q.put(("reset", None, True, fut))
+        return fut.result(timeout=timeout)
+
+    def export_snapshot(self, dest_path: str, timeout: float = 30.0) -> int:
+        """Flush and copy a consistent snapshot of the Relate store to dest_path."""
+        if self._closed:
+            raise RuntimeError("RelateManager is closed")
+        fut: concurrent.futures.Future = concurrent.futures.Future()
+        self._q.put(("export_snapshot", str(dest_path), False, fut))
         return fut.result(timeout=timeout)
 
     def is_destructive(self, cypher: str) -> bool:

@@ -193,6 +193,24 @@ class TestAPI(unittest.TestCase):
         self.assertEqual(r_export.headers.get("content-type"), "application/octet-stream")
         self.assertGreater(len(r_export.content), 0)
 
+        # Verify exported .rl snapshot is readable by relate
+        import relate
+
+        exported_path = os.path.join(self.tmp_dir.name, "exported_verify.rl")
+        with open(exported_path, "wb") as f:
+            f.write(r_export.content)
+        conn = relate.connect(exported_path)
+        try:
+            rows = list(conn.execute("MATCH (n) RETURN count(n) AS cnt"))
+            self.assertGreater(rows[0].to_dict()["cnt"], 0)
+        finally:
+            conn.close()
+
+        # Verify server DB remains usable after export
+        r_stats = self.client.get("/api/stats")
+        self.assertEqual(r_stats.status_code, 200)
+        self.assertGreater(r_stats.json()["entities"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

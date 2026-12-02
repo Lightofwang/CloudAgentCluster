@@ -15,6 +15,7 @@ Provides endpoints for:
 from __future__ import annotations
 
 import os
+import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -23,6 +24,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from starlette.background import BackgroundTask
 
 import relate
 
@@ -467,16 +469,44 @@ def post_demo_reset() -> Dict[str, Any]:
         raise HTTPException(status_code=500, detail=f"Resetting demo data failed: {str(e)}")
 
 
+def _cleanup_temp_file(path: str) -> None:
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
+
+
 @app.get("/api/store/export")
 def export_store():
     db = get_db()
-    p = Path(db.store_path).resolve()
-    if not p.exists() or p.stat().st_size == 0:
-        raise HTTPException(status_code=404, detail="Store file does not exist yet. Seed or ingest data first.")
+    fd, tmp_path = tempfile.mkstemp(prefix="graphlens_export_", suffix=".rl")
+    os.close(fd)
+    try:
+        size = db.export_snapshot(tmp_path)
+        if size == 0:
+            _cleanup_temp_file(tmp_path)
+            raise HTTPException(
+                status_code=404,
+                detail="Store file does not exist yet. Seed or ingest data first.",
+            )
+    except FileNotFoundError:
+        _cleanup_temp_file(tmp_path)
+        raise HTTPException(
+            status_code=404,
+            detail="Store file does not exist yet. Seed or ingest data first.",
+        )
+    except HTTPException:
+        _cleanup_temp_file(tmp_path)
+        raise
+    except Exception as e:
+        _cleanup_temp_file(tmp_path)
+        raise HTTPException(status_code=500, detail=f"Store export failed: {str(e)}")
+
     return FileResponse(
-        path=str(p),
+        path=tmp_path,
         filename="graphlens.rl",
         media_type="application/octet-stream",
+        background=BackgroundTask(_cleanup_temp_file, tmp_path),
     )
 
 

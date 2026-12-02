@@ -13,17 +13,19 @@
     "Full-Stack"
   ],
   "match_score": 78,
-  "status": "in_progress",
+  "status": "completed",
   "spec_path": "data/specs/devpost-twilio-voice-ai-2027/spec.md",
   "plan_path": "data/specs/devpost-twilio-voice-ai-2027/plan.md",
   "submission_path": "data/specs/devpost-twilio-voice-ai-2027/submission.md",
   "project_type": "fullstack-web",
   "summary": "为小商家打造电话语音 AI 前台：Twilio Conversation Relay 实时接听并完成预约与工单查询，控制台回看每通电话，本地零付费运行。",
   "submitted_by": "Lightofwang",
-  "repo_url": "",
+  "repo_url": "https://github.com/Lightofwang/CloudAgentCluster/tree/main/projects/devpost-twilio-voice-ai-2027",
   "fallback_path": "projects/devpost-twilio-voice-ai-2027",
   "created_at": "2026-12-02T09:23:16+08:00",
-  "completed_at": "",
+  "completed_at": "2026-12-02T09:31:27+08:00",
   "claimed_by": "ec2-worker",
-  "claimed_at": "2026-12-02T09:24:23+08:00"
+  "claimed_at": "2026-12-02T09:24:23+08:00",
+  "archived_at": "",
+  "skipped_at": ""
 }

@@ -103,29 +103,82 @@
       .slice(0, 64) || "hackathon-project";
   }
 
-  function renderMarkdown(md) {
+  const MD_CHECKS_KEY = "cloudagentcluster_md_checks";
+
+  function readMdChecksMap() {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(MD_CHECKS_KEY) || "{}");
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  function renderMarkdown(md, contextKey = "") {
     const lines = String(md || "").replace(/\r\n/g, "\n").split("\n");
+    const checksMap = contextKey ? readMdChecksMap() : {};
     let html = "";
     let inCode = false;
-    let inList = false;
+    let listType = "";
+    let inBlockquote = false;
+    let taskIndex = 0;
 
     const closeList = () => {
-      if (inList) {
-        html += "</ul>";
-        inList = false;
+      if (listType) {
+        html += `</${listType}>`;
+        listType = "";
+      }
+    };
+
+    const closeBlockquote = () => {
+      if (inBlockquote) {
+        html += "</blockquote>";
+        inBlockquote = false;
       }
     };
 
     const formatInline = (text) => {
-      return escapeHtml(text)
-        .replace(/`([^`]+)`/g, "<code>$1</code>")
+      const codeTokens = [];
+      const withPlaceholders = escapeHtml(text).replace(/`([^`]+)`/g, (_, code) => {
+        const idx = codeTokens.length;
+        codeTokens.push(`<code>${code}</code>`);
+        return `\u0000MD_CODE_${idx}\u0000`;
+      });
+      const formatted = withPlaceholders
+        .replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>')
         .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
-        .replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+        .replace(/~~([^~]+)~~/g, "<del>$1</del>")
+        .replace(/(^|[^\w*])\*([^*\n]+)\*(?!\*)/g, "$1<em>$2</em>");
+      return formatted.replace(/\u0000MD_CODE_(\d+)\u0000/g, (_, i) => codeTokens[Number(i)] || "");
     };
 
-    for (const line of lines) {
+    const splitTableRow = (rowLine) => {
+      const ESC_PIPE = "\u0000PIPE\u0000";
+      let trimmed = rowLine.trim().replace(/\\\|/g, ESC_PIPE);
+      if (trimmed.startsWith("|")) trimmed = trimmed.slice(1);
+      if (trimmed.endsWith("|")) trimmed = trimmed.slice(0, -1);
+      return trimmed.split("|").map((cell) => cell.trim().replace(/\u0000PIPE\u0000/g, "|"));
+    };
+
+    const parseTableAligns = (sepLine) => {
+      const cells = splitTableRow(sepLine);
+      if (cells.length === 0) return null;
+      const aligns = [];
+      for (const cell of cells) {
+        if (!/^:?-{3,}:?$/.test(cell)) return null;
+        if (cell.startsWith(":") && cell.endsWith(":")) aligns.push("center");
+        else if (cell.endsWith(":")) aligns.push("right");
+        else if (cell.startsWith(":")) aligns.push("left");
+        else aligns.push("");
+      }
+      return aligns;
+    };
+
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
       if (line.trim().startsWith("```")) {
         closeList();
+        closeBlockquote();
         if (!inCode) {
           inCode = true;
           html += "<pre><code>";
@@ -144,10 +197,69 @@
       const trimmed = line.trim();
       if (!trimmed) {
         closeList();
+        closeBlockquote();
         continue;
       }
 
-      if (trimmed.startsWith("### ")) {
+      // GFM 表格（当前行含 | 且下一行为 --- 分隔行）
+      if (trimmed.includes("|") && i + 1 < lines.length) {
+        const aligns = parseTableAligns(lines[i + 1]);
+        if (aligns) {
+          closeList();
+          closeBlockquote();
+          const headers = splitTableRow(trimmed);
+          html += '<div class="md-table-wrap"><table><thead><tr>';
+          for (let c = 0; c < aligns.length; c++) {
+            const alignAttr = aligns[c] ? ` style="text-align:${aligns[c]};"` : "";
+            html += `<th${alignAttr}>${formatInline(headers[c] ?? "")}</th>`;
+          }
+          html += "</tr></thead><tbody>";
+          i += 2;
+          while (i < lines.length) {
+            const rowTrimmed = lines[i].trim();
+            if (!rowTrimmed || !rowTrimmed.includes("|")) {
+              i -= 1;
+              break;
+            }
+            const cells = splitTableRow(rowTrimmed);
+            html += "<tr>";
+            for (let c = 0; c < aligns.length; c++) {
+              const alignAttr = aligns[c] ? ` style="text-align:${aligns[c]};"` : "";
+              html += `<td${alignAttr}>${formatInline(cells[c] ?? "")}</td>`;
+            }
+            html += "</tr>";
+            i += 1;
+          }
+          html += "</tbody></table></div>";
+          continue;
+        }
+      }
+
+      if (/^(\*{3,}|-{3,}|_{3,})$/.test(trimmed)) {
+        closeList();
+        closeBlockquote();
+        html += "<hr />";
+        continue;
+      }
+
+      if (trimmed.startsWith(">")) {
+        closeList();
+        if (!inBlockquote) {
+          html += "<blockquote>";
+          inBlockquote = true;
+        }
+        const quoteText = trimmed.replace(/^>\s?/, "");
+        if (quoteText) {
+          html += `<p>${formatInline(quoteText)}</p>`;
+        }
+        continue;
+      }
+      closeBlockquote();
+
+      if (trimmed.startsWith("#### ")) {
+        closeList();
+        html += `<h4>${formatInline(trimmed.slice(5))}</h4>`;
+      } else if (trimmed.startsWith("### ")) {
         closeList();
         html += `<h3>${formatInline(trimmed.slice(4))}</h3>`;
       } else if (trimmed.startsWith("## ")) {
@@ -156,12 +268,33 @@
       } else if (trimmed.startsWith("# ")) {
         closeList();
         html += `<h1>${formatInline(trimmed.slice(2))}</h1>`;
-      } else if (/^[-*]\s+/.test(trimmed) || /^\d+\.\s+/.test(trimmed)) {
-        if (!inList) {
-          html += "<ul>";
-          inList = true;
+      } else if (/^[-*]\s+/.test(trimmed)) {
+        const rawItem = trimmed.replace(/^[-*]\s+/, "");
+        const taskMatch = rawItem.match(/^\[([ xX])\]\s+(.*)$/);
+        if (listType !== "ul") {
+          closeList();
+          html += taskMatch ? '<ul class="task-list">' : "<ul>";
+          listType = "ul";
         }
-        const itemText = trimmed.replace(/^([-*]|\d+\.)\s+/, "");
+        if (taskMatch) {
+          const defaultChecked = taskMatch[1].toLowerCase() === "x";
+          const checkKey = contextKey ? `${contextKey}#${taskIndex}` : "";
+          const isChecked = checkKey && Object.prototype.hasOwnProperty.call(checksMap, checkKey)
+            ? Boolean(checksMap[checkKey])
+            : defaultChecked;
+          taskIndex += 1;
+          const attrKey = checkKey ? ` data-check-key="${escapeHtml(checkKey)}"` : "";
+          html += `<li class="task-item${isChecked ? " checked" : ""}"><label class="md-checkbox-label"><input type="checkbox" class="js-md-checkbox"${attrKey}${isChecked ? " checked" : ""} /><span>${formatInline(taskMatch[2])}</span></label></li>`;
+        } else {
+          html += `<li>${formatInline(rawItem)}</li>`;
+        }
+      } else if (/^\d+\.\s+/.test(trimmed)) {
+        if (listType !== "ol") {
+          closeList();
+          html += "<ol>";
+          listType = "ol";
+        }
+        const itemText = trimmed.replace(/^\d+\.\s+/, "");
         html += `<li>${formatInline(itemText)}</li>`;
       } else {
         closeList();
@@ -170,8 +303,25 @@
     }
 
     closeList();
+    closeBlockquote();
     if (inCode) html += "</code></pre>";
     return `<div class="markdown-view">${html}</div>`;
+  }
+
+  function bindMarkdownCheckboxes(container) {
+    if (!container) return;
+    container.querySelectorAll(".js-md-checkbox").forEach((cb) => {
+      cb.addEventListener("change", () => {
+        const li = cb.closest(".task-item");
+        if (li) li.classList.toggle("checked", cb.checked);
+        const checkKey = cb.getAttribute("data-check-key");
+        if (checkKey) {
+          const map = readMdChecksMap();
+          map[checkKey] = cb.checked;
+          localStorage.setItem(MD_CHECKS_KEY, JSON.stringify(map));
+        }
+      });
+    });
   }
 
   const LOCAL_ARCHIVE_KEY = "cloudagentcluster_local_archived";
@@ -754,7 +904,10 @@
       const content = await fetchTextCached(subPath, state.submissionCache, item.slug);
       modalBody.innerHTML =
         headerHtml +
-        (state.showRaw ? `<pre class="raw-pre">${escapeHtml(content)}</pre>` : renderMarkdown(content));
+        (state.showRaw
+          ? `<pre class="raw-pre">${escapeHtml(content)}</pre>`
+          : renderMarkdown(content, `${item.slug}:submission`));
+      if (!state.showRaw) bindMarkdownCheckboxes(modalBody);
       return;
     }
 
@@ -768,7 +921,8 @@
     const content = await fetchTextCached(filePath, cacheObj, item.slug);
     modalBody.innerHTML = state.showRaw
       ? `<pre class="raw-pre">${escapeHtml(content)}</pre>`
-      : renderMarkdown(content);
+      : renderMarkdown(content, `${item.slug}:${state.currentTab}`);
+    if (!state.showRaw) bindMarkdownCheckboxes(modalBody);
   }
 
   function initDashboardPage() {

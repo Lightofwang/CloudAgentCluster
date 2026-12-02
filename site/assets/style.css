@@ -453,7 +453,7 @@ a:hover {
   flex: 1;
 }
 
-.markdown-view h1, .markdown-view h2, .markdown-view h3 {
+.markdown-view h1, .markdown-view h2, .markdown-view h3, .markdown-view h4 {
   margin: 16px 0 8px;
   color: #f8fafc;
 }
@@ -461,9 +461,99 @@ a:hover {
 .markdown-view h1 { font-size: 20px; border-bottom: 1px solid var(--border); padding-bottom: 6px; }
 .markdown-view h2 { font-size: 17px; color: var(--cyan); }
 .markdown-view h3 { font-size: 15px; }
+.markdown-view h4 { font-size: 14px; color: #93c5fd; }
 .markdown-view p { margin: 8px 0; color: #cbd5e1; }
 .markdown-view ul, .markdown-view ol { margin: 8px 0 8px 22px; color: #cbd5e1; }
 .markdown-view li { margin: 4px 0; }
+.markdown-view del { color: var(--text-muted); }
+.markdown-view hr {
+  border: none;
+  border-top: 1px solid var(--border);
+  margin: 16px 0;
+}
+.markdown-view blockquote {
+  margin: 10px 0;
+  padding: 8px 14px;
+  border-left: 3px solid var(--cyan);
+  background: rgba(34, 211, 238, 0.07);
+  border-radius: 0 8px 8px 0;
+}
+.markdown-view blockquote p { margin: 4px 0; color: #e2e8f0; }
+
+/* GFM Table */
+.markdown-view .md-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  margin: 12px 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: rgba(11, 16, 32, 0.55);
+}
+.markdown-view table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.markdown-view th,
+.markdown-view td {
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--border);
+  border-right: 1px solid rgba(39, 52, 88, 0.55);
+  text-align: left;
+  vertical-align: top;
+}
+.markdown-view th:last-child,
+.markdown-view td:last-child {
+  border-right: none;
+}
+.markdown-view tbody tr:last-child td {
+  border-bottom: none;
+}
+.markdown-view thead th {
+  background: rgba(59, 130, 246, 0.16);
+  color: #f8fafc;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.markdown-view tbody tr:nth-child(even) {
+  background: rgba(22, 32, 59, 0.45);
+}
+.markdown-view tbody tr:hover {
+  background: rgba(59, 130, 246, 0.1);
+}
+
+/* Task List Checkbox */
+.markdown-view ul.task-list,
+.markdown-view ul:has(> li.task-item) {
+  list-style: none;
+  margin-left: 4px;
+  padding-left: 0;
+}
+.markdown-view li.task-item {
+  list-style: none;
+  margin: 6px 0;
+}
+.markdown-view .md-checkbox-label {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 9px;
+  cursor: pointer;
+  line-height: 1.55;
+}
+.markdown-view .js-md-checkbox {
+  margin-top: 4px;
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  accent-color: var(--cyan);
+  cursor: pointer;
+}
+.markdown-view li.task-item.checked > .md-checkbox-label > span {
+  text-decoration: line-through;
+  color: var(--text-muted);
+  opacity: 0.72;
+}
 .markdown-view code {
   background: var(--bg-input);
   border: 1px solid var(--border);

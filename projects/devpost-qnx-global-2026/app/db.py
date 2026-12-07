@@ -75,12 +75,26 @@ def init_db(db_path: Optional[str] = None) -> None:
     conn.close()
 
 def save_trace_metadata(conn: sqlite3.Connection, metadata: Dict[str, Any]) -> None:
+    # Upsert WITHOUT delete: INSERT OR REPLACE would DELETE the existing
+    # traces row first, and ON DELETE CASCADE would wipe all events and
+    # anomalies already stored for this trace_id (the upload endpoint
+    # saves metadata twice: a placeholder before inserting events, then
+    # the final stats). ON CONFLICT ... DO UPDATE keeps child rows.
     conn.execute(
         """
-        INSERT OR REPLACE INTO traces (
+        INSERT INTO traces (
             trace_id, filename, total_lines, parsed_events, failed_lines,
             start_ns, end_ns, threads, created_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(trace_id) DO UPDATE SET
+            filename = excluded.filename,
+            total_lines = excluded.total_lines,
+            parsed_events = excluded.parsed_events,
+            failed_lines = excluded.failed_lines,
+            start_ns = excluded.start_ns,
+            end_ns = excluded.end_ns,
+            threads = excluded.threads,
+            created_at = excluded.created_at
         """,
         (
             metadata["trace_id"],

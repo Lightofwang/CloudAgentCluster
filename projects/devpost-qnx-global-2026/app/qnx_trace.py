@@ -20,6 +20,89 @@ SLOG2_PATTERN = re.compile(
     re.IGNORECASE
 )
 
+# Real `slog2info` output (QNX SDP), e.g.:
+#   Dec 21 21:12:00.029   server_monitor.4104   events*       0                    200 pulses in private pulse pool
+# Columns: logging time | buffer set (name.PID) | buffer name ('*' = oldest
+# packet) | user-defined code | log contents. With `-t` a thread-id column
+# appears before the code; with `-S` a named severity column (SLOG2_INFO,
+# ...) appears after the code. Capture with `slog2info -t -S` for full
+# fidelity (thread id + severity); plain `slog2info` also parses, with
+# thread id defaulting to 1 and severity to "info".
+SLOG2INFO_PATTERN = re.compile(
+    r"^(?P<mon>[A-Z][a-z]{2})\s+(?P<day>\d{1,2})\s+"
+    r"(?P<h>\d{2}):(?P<mi>\d{2}):(?P<s>\d{2})\.(?P<ms>\d{3})\s+"
+    r"(?P<bufset>[A-Za-z0-9_\-\.]+)\s+"
+    r"(?P<buffer>[A-Za-z0-9_\-\.]+)\*?\s+"
+    r"(?P<rest>.+)$"
+)
+
+SLOG2_SEVERITY_NAMES = {
+    "SLOG2_SHUTDOWN": "shutdown",
+    "SLOG2_CRITICAL": "critical",
+    "SLOG2_ERROR": "error",
+    "SLOG2_WARNING": "warning",
+    "SLOG2_NOTICE": "notice",
+    "SLOG2_INFO": "info",
+    "SLOG2_DEBUG1": "debug1",
+    "SLOG2_DEBUG2": "debug2",
+}
+
+def _parse_slog2info_line(line: str, line_num: int) -> Optional[Dict[str, Any]]:
+    """Parse one real slog2info line; return None if it does not match."""
+    m = SLOG2INFO_PATTERN.match(line)
+    if not m:
+        return None
+
+    # slog2info timestamps carry no year/epoch; use ns since midnight so
+    # ordering within a capture day is preserved on the timeline.
+    ts_ns = (
+        (int(m.group("h")) * 3600 + int(m.group("mi")) * 60 + int(m.group("s"))) * 1000
+        + int(m.group("ms"))
+    ) * 1_000_000
+
+    bufset = m.group("bufset")
+    proc = bufset.rsplit(".", 1)[0] if bufset.rsplit(".", 1)[-1].isdigit() else bufset
+
+    rest = m.group("rest").strip()
+    tokens = rest.split()
+
+    tid = 1
+    severity = "info"
+    message = rest
+
+    # A named severity token (from -S) within the first three tokens marks
+    # the column boundary: integers before it are [tid] + code, text after
+    # it is the message (which may itself start with a number).
+    sev_idx = None
+    for i, tok in enumerate(tokens[:3]):
+        if tok.upper() in SLOG2_SEVERITY_NAMES:
+            sev_idx = i
+            break
+
+    if sev_idx is not None:
+        leading = tokens[:sev_idx]
+        if len(leading) == 2 and all(t.isdigit() for t in leading):
+            tid = int(leading[0])  # leading[1] is the user-defined code
+        severity = SLOG2_SEVERITY_NAMES[tokens[sev_idx].upper()]
+        message = " ".join(tokens[sev_idx + 1:])
+    elif tokens and tokens[0].isdigit():
+        # Plain slog2info: first column is the user-defined code.
+        message = rest.split(None, 1)[1] if len(tokens) > 1 else ""
+
+    if not message:
+        return None
+
+    event = {
+        "timestamp_ns": ts_ns,
+        "event_class": "slog2",
+        "process": proc,
+        "thread_id": tid,
+        "thread_name": f"{proc}-{tid}",
+        "severity": severity,
+        "message": message.strip(),
+    }
+    return validate_and_normalize_event(event, line_num)
+
 class QnxTraceParseError(Exception):
     pass
 
@@ -132,6 +215,11 @@ def parse_line(line_str: str, line_num: int) -> Dict[str, Any]:
         except json.JSONDecodeError as e:
             raise QnxTraceParseError(f"Invalid JSON: {e}")
         return validate_and_normalize_event(data, line_num)
+
+    # Check for a real slog2info line
+    ev = _parse_slog2info_line(line, line_num)
+    if ev is not None:
+        return ev
 
     # Check for text slog2 line
     m = SLOG2_PATTERN.match(line)

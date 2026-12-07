@@ -110,12 +110,17 @@ TraceLens consumes standard JSON Lines trace logs formatted according to QNX ker
 
 ### Method A: QEMU QNX 8.0 x86_64 Target
 1. Launch QNX target VM with tracing enabled (`qemu-system-x86_64 -M q35 -m 2G -kernel qnx-ifs.bin ...`).
-2. Run `tracelogger -n 1 -f /dev/shmem/trace.raw` on the QNX target to capture system events into shared memory.
-3. Use the QNX `traceprinter -v /dev/shmem/trace.raw` utility to export events or convert via the TraceLens collector bridge:
-   ```bash
-   qnx-trace-export --input /dev/shmem/trace.raw --format jsonl > qnx-target.trace.jsonl
-   ```
-4. Transfer `qnx-target.trace.jsonl` to your host machine and upload via TraceLens Web UI.
+2.  On the QNX target, capture kernel events in wide mode (so thread lines carry priority/policy): tracelogger -w -s 3 -f /tmp/test.kev
+3. On the host, decode the binary trace with `traceprinter` (ships with the SDP), then convert the text to TraceLens JSONL with the collector bridge in this repo (`qnx_trace_[export.py](http://export.py)`):
+
+      traceprinter -f test.kev > test.txt
+      python3 qnx_trace_export.py --input test.txt --format jsonl > qnx-target.trace.jsonl
+4. Upload `qnx-target.trace.jsonl` via the TraceLens Web UI (or
+
+   `POST /api/traces/upload`). For slog2 logs, capture with
+
+   `slog2info -t -S` on the target and upload the text file directly.
+5. Transfer `qnx-target.trace.jsonl` to your host machine and upload via TraceLens Web UI.
 
 ### Method B: Raspberry Pi 5 (ARM64 QNX Neutrino Target)
 1. Boot QNX 8.0 BSP on Raspberry Pi 5.

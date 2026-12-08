@@ -209,6 +209,24 @@ def generate_players(teams: List[Dict]) -> List[Dict]:
     return players
 
 
+def _generate_objective_timeline(duration: float, objectives: Dict[str, int], team_id: str, opponent_id: str) -> List[Dict]:
+    events = []
+    objective_rules = [
+        ("dragon", "dragons", 4, 6, 5),
+        ("herald", "heralds", 2, 9, 7),
+        ("baron", "barons", 2, 21, 8),
+    ]
+    for objective, count_key, maximum, first_minute, interval in objective_rules:
+        team_count = objectives[count_key]
+        opponent_count = random.randint(0, max(0, maximum - team_count))
+        for event_team_id, event_count in ((team_id, team_count), (opponent_id, opponent_count)):
+            for index in range(event_count):
+                minute = first_minute + interval * index + random.randint(0, 2)
+                minute = min(minute, max(1, int(duration) - 1))
+                events.append({"objective": objective, "minute": minute, "team_id": event_team_id})
+    return sorted(events, key=lambda event: event["minute"])
+
+
 def generate_matches(teams: List[Dict]) -> List[Dict]:
     random.seed(42)
     matches = []
@@ -244,6 +262,13 @@ def generate_matches(teams: List[Dict]) -> List[Dict]:
 
         v_score = round(random.uniform(65.0, 95.0), 1)
 
+        objectives = {
+            "dragons": dragons,
+            "barons": barons,
+            "towers": towers,
+            "heralds": heralds,
+        }
+
         matches.append({
             "id": f"m{match_counter}",
             "team_id": t1,
@@ -252,10 +277,8 @@ def generate_matches(teams: List[Dict]) -> List[Dict]:
             "duration_minutes": duration,
             "gold_diff_curve": curve,
             "objectives": {
-                "dragons": dragons,
-                "barons": barons,
-                "towers": towers,
-                "heralds": heralds,
+                **objectives,
+                "timeline": _generate_objective_timeline(duration, objectives, t1, t2),
             },
             "first_blood": fb,
             "vision_score": v_score,

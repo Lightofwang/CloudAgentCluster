@@ -5,8 +5,14 @@ from __future__ import annotations
 from typing import List, Optional
 from fastapi import APIRouter, HTTPException, Query
 from app.db import get_connection, row_to_dict
+from app.services.overview import get_overview_stats
 
 router = APIRouter()
+
+
+@router.get("/stats")
+def get_dashboard_stats():
+    return get_overview_stats()
 
 
 @router.get("/teams")

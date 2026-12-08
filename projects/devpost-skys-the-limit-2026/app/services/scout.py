@@ -7,6 +7,31 @@ from typing import Any, Dict, List, Optional
 from app.db import get_connection, row_to_dict
 
 
+def _estimate_objective_timeline(match: Dict[str, Any]) -> List[Dict[str, Any]]:
+    objectives = match.get("objectives") or {}
+    duration = max(2, int(match.get("duration_minutes") or 2))
+    max_minute = max(1, duration - 1)
+    rules = [
+        ("dragon", "dragons", 4, 6, 5),
+        ("herald", "heralds", 2, 9, 7),
+        ("baron", "barons", 2, 21, 8),
+    ]
+    events = []
+    for objective, count_key, maximum, first_minute, interval in rules:
+        own_count = max(0, min(maximum, int(objectives.get(count_key, 0) or 0)))
+        counts = ((match["team_id"], own_count), (match["opponent_id"], maximum - own_count))
+        for team_index, (team_id, count) in enumerate(counts):
+            for index in range(count):
+                minute = min(first_minute + interval * index + team_index * 2, max_minute)
+                events.append({
+                    "objective": objective,
+                    "minute": minute,
+                    "team_id": team_id,
+                    "estimated": True,
+                })
+    return sorted(events, key=lambda event: event["minute"])
+
+
 def generate_scout_report(team_id: str, matches_requested: int = 5) -> Dict[str, Any]:
     conn = get_connection()
     try:
@@ -49,6 +74,8 @@ def generate_scout_report(team_id: str, matches_requested: int = 5) -> Dict[str,
                 "champion_preferences": [],
                 "gold_diff_curve": [],
                 "recent_matches": [],
+                "objective_timeline": [],
+                "objective_timeline_is_estimated": True,
             }
 
         # Calculate statistics across analyzed matches
@@ -119,6 +146,30 @@ def generate_scout_report(team_id: str, matches_requested: int = 5) -> Dict[str,
                     "diff": int(sum(diffs) / len(diffs)),
                 })
 
+        cur.execute("SELECT id, name FROM teams")
+        team_names = {row[0]: row[1] for row in cur.fetchall()}
+        objective_timeline = []
+        for match in matches:
+            opponent_id = match["opponent_id"] if match["team_id"] == team_id else match["team_id"]
+            events = (match.get("objectives") or {}).get("timeline", [])
+            if not events:
+                events = _estimate_objective_timeline(match)
+            objective_timeline.append({
+                "match_id": match["id"],
+                "played_at": match["played_at"],
+                "duration_minutes": match["duration_minutes"],
+                "opponent_id": opponent_id,
+                "opponent_name": team_names.get(opponent_id, opponent_id),
+                "events": [
+                    {
+                        **event,
+                        "team_name": team_names.get(event.get("team_id"), event.get("team_id", "")),
+                        "is_target_team": event.get("team_id") == team_id,
+                    }
+                    for event in sorted(events, key=lambda event: event.get("minute", 0))
+                ],
+            })
+
         # Fetch champion preferences from player champion pools
         cur.execute("SELECT champion_pool FROM players WHERE team_id = ?", (team_id,))
         player_rows = cur.fetchall()
@@ -170,6 +221,8 @@ def generate_scout_report(team_id: str, matches_requested: int = 5) -> Dict[str,
             "champion_preferences": champion_preferences,
             "gold_diff_curve": avg_curve,
             "recent_matches": matches,
+            "objective_timeline": objective_timeline,
+            "objective_timeline_is_estimated": True,
         }
         if analyzed_count < matches_requested:
             result["warning"] = f"matches_analyzed ({analyzed_count}) < requested ({matches_requested})"

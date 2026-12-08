@@ -42,6 +42,7 @@ DraftLens 是为 Cloud9 × JetBrains Sky's the Limit Hackathon 2026（Category 2
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
+| GET | `/api/stats` | 总览页动态统计（战队、选手、英雄、对局和系列赛数量） |
 | GET | `/api/teams` | 战队列表（支持 `?style=` 过滤） |
 | GET | `/api/teams/{team_id}` | 战队详情 |
 | GET | `/api/players?team_id=` | 选手列表 |
@@ -72,9 +73,15 @@ DraftLens 是为 Cloud9 × JetBrains Sky's the Limit Hackathon 2026（Category 2
   "result": "win",
   "duration_minutes": 32,
   "gold_diff_curve": [{"minute": 5, "diff": 400}, {"minute": 15, "diff": 1800}],
-  "objectives": {"dragons": 3, "barons": 1, "towers": 8}
+  "objectives": {
+    "dragons": 3, "barons": 1, "heralds": 1, "towers": 8,
+    "timeline": [{"objective": "dragon", "minute": 7, "team_id": "t01"}]
+  }
 }
 ```
+
+种子对局的目标事件时间点为本地虚构样例估算值，不代表真实赛事记录；旧记录可能没有 `timeline`。
+侦察服务会根据旧记录中已有的目标总数生成估算时间点，不修改或覆盖本地对局数据。
 
 ### 侦察报告
 
@@ -92,7 +99,13 @@ DraftLens 是为 Cloud9 × JetBrains Sky's the Limit Hackathon 2026（Category 2
   "first_blood_rate": 0.6,
   "gold_diff_at_15": 1250,
   "style_summary": "前期进攻型：15 分钟平均领先 1250 经济，优先控小龙",
-  "champion_preferences": [{"champion": "Azir", "pick_rate": 0.8}]
+  "champion_preferences": [{"champion": "Azir", "pick_rate": 0.8}],
+  "objective_timeline": [{
+    "match_id": "m101", "duration_minutes": 32,
+    "opponent_name": "Iron Valkyrie",
+    "events": [{"objective": "dragon", "minute": 7, "team_id": "t01", "team_name": "Nova Lynx", "is_target_team": true}]
+  }],
+  "objective_timeline_is_estimated": true
 }
 ```
 
@@ -101,16 +114,20 @@ DraftLens 是为 Cloud9 × JetBrains Sky's the Limit Hackathon 2026（Category 2
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | POST | `/api/draft` | 创建系列赛选角会话 |
+| GET | `/api/draft` | 系列赛列表（支持 `status`、`team_id`、`series_type`、`query` 筛选） |
 | GET | `/api/draft/{draft_id}` | 会话状态（含各局 Ban/Pick） |
+| PATCH | `/api/draft/{draft_id}` | 重命名系列赛（`series_name`，最多 80 字符） |
+| DELETE | `/api/draft/{draft_id}` | 删除系列赛及其选角记录 |
 | POST | `/api/draft/{draft_id}/ban` | Ban 英雄 |
 | POST | `/api/draft/{draft_id}/pick` | Pick 英雄 |
 | POST | `/api/draft/{draft_id}/recommend` | 获取当前轮次推荐 Top 3 |
 | POST | `/api/draft/{draft_id}/next-game` | 结算本局并进入下一局 |
 | GET | `/api/draft/{draft_id}/history` | 系列赛历史 |
+| GET | `/api/draft/{draft_id}/history/export` | 下载 JSON 格式的系列赛复盘 |
 
 创建会话请求：
 ```json
-{"blue_team_id": "t01", "red_team_id": "t02", "series_type": "BO3"}
+{"blue_team_id": "t01", "red_team_id": "t02", "series_type": "BO3", "series_name": "春季赛决赛"}
 ```
 
 Ban/Pick 请求：
@@ -143,11 +160,11 @@ Fearless 规则由后端强制执行：已被选英雄再次 Pick 返回 `400 {"
 
 - **顶部栏**：DraftLens 标志、系列赛选择器（BO3/BO5）、当前局数指示。
 - **左侧导航**：总览 / 战队 / 侦察报告 / 选角模拟 / 历史。
-- **总览页**：四张数据卡（参赛战队数、对局数、英雄数、系列赛数）+ 最近对局表。
+- **总览页**：数据库动态统计卡（战队、选手、英雄、对局、系列赛数量）+ 最近对局表。
 - **战队页**：战队卡片网格，点击进入详情（选手表 + 风格雷达描述 + 近 5 场结果）。
-- **侦察报告页**：对手选择器 + 报告面板（目标控制率条形图、经济差 Canvas 折线图、阵容偏好表、一句话风格总结）。
-- **选角模拟页**（核心页）：中央 Ban/Pick 板（蓝方左、红方右，Ban 区在上、Pick 区在下），右侧英雄池（按位置过滤 + 搜索框，已选英雄置灰锁定），底部推荐面板（Top 3 卡片 + 解释），系列赛历史条。
-- **历史页**：已完成系列赛列表与每局选角复盘。
+- **侦察报告页**：对手选择器 + 报告面板（目标控制率条形图、经济差 Canvas 折线图、逐场目标事件时间轴、阵容偏好表、一句话风格总结）；虚构样例时间点明确标注为估算。
+- **选角模拟页**（核心页）：刷新后从数据库恢复进行中系列赛；提供中央 Ban/Pick 板、英雄池和推荐面板。
+- **历史页**：系列赛列表（含进行中与已完成）、状态/战队/赛制/名称筛选、重命名、确认删除、JSON 下载及每局复盘；列表按最近更新排序。
 - **交互细节**：所有操作即时反馈（无整页刷新）；`fetch` 调用失败时显示中文错误提示；移动端窄屏时导航折叠。
 
 ## 非功能约束

@@ -103,6 +103,7 @@ def init_db(conn: Optional[sqlite3.Connection] = None) -> None:
             conn.execute("""
             CREATE TABLE IF NOT EXISTS drafts (
                 id TEXT PRIMARY KEY,
+                series_name TEXT NOT NULL DEFAULT '',
                 blue_team_id TEXT NOT NULL,
                 red_team_id TEXT NOT NULL,
                 series_type TEXT NOT NULL,
@@ -117,6 +118,10 @@ def init_db(conn: Optional[sqlite3.Connection] = None) -> None:
                 updated_at TEXT NOT NULL
             );
             """)
+
+            draft_columns = {row["name"] for row in conn.execute("PRAGMA table_info(drafts)")}
+            if "series_name" not in draft_columns:
+                conn.execute("ALTER TABLE drafts ADD COLUMN series_name TEXT NOT NULL DEFAULT ''")
     finally:
         if close_after:
             conn.close()

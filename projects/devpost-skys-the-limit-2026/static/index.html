@@ -89,7 +89,7 @@
           </div>
           <div class="stat-card">
             <span class="stat-label">内置选手名单</span>
-            <div class="stat-value">40</div>
+            <div id="stat-players" class="stat-value">40</div>
             <span class="stat-desc">5 大位置全覆盖与绝活池</span>
           </div>
           <div class="stat-card">
@@ -101,6 +101,11 @@
             <span class="stat-label">历史宏观对局</span>
             <div id="stat-matches" class="stat-value">120</div>
             <span class="stat-desc">支持经济差与资源控制挖掘</span>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">系列赛档案</span>
+            <div id="stat-series" class="stat-value">0</div>
+            <span class="stat-desc">进行中与已完成系列赛总数</span>
           </div>
         </div>
 
@@ -268,6 +273,16 @@
             </div>
           </div>
 
+          <!-- Estimated objective event timeline from fictional sample data -->
+          <div class="panel" style="margin-bottom: 24px;">
+            <div class="panel-header">
+              <div class="panel-title">⏱️ 中立目标事件时间轴</div>
+              <span class="badge badge-gold">本地虚构样例估算时点</span>
+            </div>
+            <div id="scout-objective-timeline"></div>
+            <div style="font-size: 12px; color: var(--text-muted); margin-top: 10px;">事件分钟为本地虚构样例的估算值，不代表真实赛事记录。</div>
+          </div>
+
           <!-- Champion Preferences -->
           <div class="panel">
             <div class="panel-header">
@@ -324,9 +339,27 @@
                 <option value="BO1">BO1 (单局决胜)</option>
               </select>
             </div>
+            <div class="form-group">
+              <label class="form-label">系列赛名称（可选）</label>
+              <input id="draft-series-name" class="form-input" maxlength="80" placeholder="例如：春季赛决赛">
+            </div>
           </div>
           <div style="margin-top: 18px;">
             <button class="btn btn-primary" onclick="startNewDraft()">🚀 创建系列赛 BP 会话</button>
+          </div>
+        </div>
+
+        <div id="draft-resume-panel" class="panel" style="display: none; margin-bottom: 18px;">
+          <div class="panel-header">
+            <div class="panel-title">恢复进行中的系列赛</div>
+            <span id="draft-resume-count" class="badge badge-blue">0 场</span>
+          </div>
+          <div style="display: flex; gap: 10px; flex-wrap: wrap; align-items: end;">
+            <div class="form-group" style="flex: 1; min-width: 240px;">
+              <label class="form-label">选择已保存的系列赛</label>
+              <select id="draft-resume-select" class="form-select"></select>
+            </div>
+            <button class="btn btn-secondary" onclick="resumeSelectedDraft()">恢复选角进度</button>
           </div>
         </div>
 

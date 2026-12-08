@@ -46,9 +46,17 @@ def create_empty_game(game_number: int) -> Dict[str, Any]:
     }
 
 
-def create_draft_session(blue_team_id: str, red_team_id: str, series_type: str = "BO3") -> Dict[str, Any]:
+def create_draft_session(
+    blue_team_id: str,
+    red_team_id: str,
+    series_type: str = "BO3",
+    series_name: str = "",
+) -> Dict[str, Any]:
     if series_type not in ("BO1", "BO3", "BO5"):
         raise HTTPException(status_code=400, detail="series_type must be BO1, BO3, or BO5")
+    series_name = series_name.strip()
+    if len(series_name) > 80:
+        raise HTTPException(status_code=400, detail="series_name must be 80 characters or fewer")
 
     conn = get_connection()
     try:
@@ -67,12 +75,12 @@ def create_draft_session(blue_team_id: str, red_team_id: str, series_type: str =
 
         cur.execute("""
         INSERT INTO drafts (
-            id, blue_team_id, red_team_id, series_type, current_game,
+            id, series_name, blue_team_id, red_team_id, series_type, current_game,
             blue_score, red_score, status, series_picked_champions,
             games, current_turn_index, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (
-            draft_id, blue_team_id, red_team_id, series_type, 1,
+            draft_id, series_name, blue_team_id, red_team_id, series_type, 1,
             0, 0, "in_progress", json.dumps([]),
             json.dumps(initial_games), 0, now, now
         ))
@@ -109,6 +117,83 @@ def get_draft_state(draft_id: str) -> Dict[str, Any]:
             data["game_completed"] = True
 
         return data
+    finally:
+        conn.close()
+
+
+def get_series_list(
+    status: Optional[str] = None,
+    team_id: Optional[str] = None,
+    series_type: Optional[str] = None,
+    query: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    conn = get_connection()
+    try:
+        cur = conn.cursor()
+        sql = """
+        SELECT d.id, d.blue_team_id, blue.name AS blue_team_name,
+               d.red_team_id, red.name AS red_team_name, d.series_type,
+               d.series_name, d.current_game, d.blue_score, d.red_score, d.status,
+               d.created_at, d.updated_at
+        FROM drafts AS d
+        LEFT JOIN teams AS blue ON blue.id = d.blue_team_id
+        LEFT JOIN teams AS red ON red.id = d.red_team_id
+        """
+        conditions = []
+        params = []
+        if status:
+            conditions.append("d.status = ?")
+            params.append(status)
+        if team_id:
+            conditions.append("(d.blue_team_id = ? OR d.red_team_id = ?)")
+            params.extend((team_id, team_id))
+        if series_type:
+            conditions.append("d.series_type = ?")
+            params.append(series_type)
+        if query:
+            conditions.append("(d.series_name LIKE ? OR blue.name LIKE ? OR red.name LIKE ?)")
+            search = f"%{query.strip()}%"
+            params.extend((search, search, search))
+        if conditions:
+            sql += " WHERE " + " AND ".join(conditions)
+        sql += " ORDER BY d.updated_at DESC, d.created_at DESC"
+        cur.execute(sql, params)
+        return [dict(row) for row in cur.fetchall()]
+    finally:
+        conn.close()
+
+
+def rename_series(draft_id: str, series_name: str) -> Dict[str, Any]:
+    series_name = series_name.strip()
+    if not series_name:
+        raise HTTPException(status_code=400, detail="series_name must not be empty")
+    if len(series_name) > 80:
+        raise HTTPException(status_code=400, detail="series_name must be 80 characters or fewer")
+
+    conn = get_connection()
+    try:
+        cur = conn.cursor()
+        cur.execute("SELECT id FROM drafts WHERE id = ?", (draft_id,))
+        if not cur.fetchone():
+            raise HTTPException(status_code=404, detail=f"Draft session '{draft_id}' not found")
+        cur.execute(
+            "UPDATE drafts SET series_name = ?, updated_at = ? WHERE id = ?",
+            (series_name, datetime.now(timezone.utc).isoformat(), draft_id),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    return get_draft_state(draft_id)
+
+
+def delete_series(draft_id: str) -> None:
+    conn = get_connection()
+    try:
+        cur = conn.cursor()
+        cur.execute("DELETE FROM drafts WHERE id = ?", (draft_id,))
+        if cur.rowcount == 0:
+            raise HTTPException(status_code=404, detail=f"Draft session '{draft_id}' not found")
+        conn.commit()
     finally:
         conn.close()
 
